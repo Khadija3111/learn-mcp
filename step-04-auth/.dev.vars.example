@@ -1,0 +1,15 @@
+# Example environment variables for local development
+# Copy this file to .dev.vars and fill in your values
+# DO NOT commit .dev.vars to version control
+
+# Workers KV namespace binding for notes storage
+# Create with: wrangler kv namespace create NOTES
+# Then update wrangler.jsonc with the returned ID
+# NOTES_KV_ID=your-kv-namespace-id
+
+# Better Auth secret (generate with: openssl rand -base64 32)
+BETTER_AUTH_SECRET=your-better-auth-secret-here
+
+# Base URL for OAuth callbacks (use http://localhost:8787 for local dev)
+# Update to your deployed Worker URL for production
+BASE_URL=http://localhost:8787

@@ -362,10 +362,14 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // Handle consent page (consentPage) - GET shows consent form
-  if (url.pathname === "/consent") {
-    const clientId = url.searchParams.get("client_id") || "Unknown";
-    const scope = url.searchParams.get("scope") || "";
-    const oauthQuery = url.searchParams.get("oauth_query") || "";
+  if (request.method === "GET" && url.pathname === "/consent") {
+    // Preserve the exact raw query string so Better Auth's HMAC signature validates when we round-trip it back on submit. Never reconstruct via URLSearchParams — re-encoding changes '+' / '%20' and breaks the sig.
+    const rawQuery = request.url.includes("?") ? request.url.split("?")[1] : "";
+    const params = new URLSearchParams(rawQuery);
+    const clientId = params.get("client_id") || "Unknown";
+    const scope = params.get("scope") || "";
+    const redirectUri = params.get("redirect_uri") || "";
+    const state = params.get("state") || "";
     return new Response(`<!DOCTYPE html>
 <html lang="en">
 <head>

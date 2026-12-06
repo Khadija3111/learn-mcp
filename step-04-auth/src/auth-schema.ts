@@ -95,7 +95,7 @@ export const oauthClient = sqliteTable("oauthClient", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   clientId: text("clientId").notNull().unique(),
-  clientSecret: text("clientSecret").notNull(),
+  clientSecret: text("clientSecret"), // CIMD clients (e.g., Claude) don't have client_secret
   clientDiscoveryId: text("clientDiscoveryId"),
   disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
   skipConsent: integer("skipConsent", { mode: "boolean" }).notNull().default(false),
@@ -220,6 +220,22 @@ export const oauthClientAssertion = sqliteTable("oauthClientAssertion", {
   expiresAt: integer("expiresAt", { mode: "timestamp" }),
 });
 
+// OAuth Authorization Code table - required by @better-auth/oauth-provider
+export const oauthAuthorizationCode = sqliteTable("oauthAuthorizationCode", {
+  id: text("id").primaryKey(),
+  code: text("code").notNull().unique(),
+  clientId: text("clientId").notNull(),
+  userId: text("userId").notNull(),
+  scope: text("scope"),
+  redirectUri: text("redirectUri").notNull(),
+  codeChallenge: text("codeChallenge"),
+  codeChallengeMethod: text("codeChallengeMethod"),
+  resources: text("resources"),
+  requestedUserInfoClaims: text("requestedUserInfoClaims"),
+  expiresAt: integer("expiresAt", { mode: "timestamp" }).notNull(),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+});
+
 export const jwks = sqliteTable("jwks", {
   id: text("id").primaryKey(),
   kid: text("kid"),
@@ -260,6 +276,7 @@ export const schema = {
   oauthRefreshToken,
   oauthConsent,
   oauthClientAssertion,
+  oauthAuthorizationCode,
   jwks,
   organizationRole,
 };

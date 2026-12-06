@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS oauthClient (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
   clientId TEXT NOT NULL UNIQUE,
-  clientSecret TEXT NOT NULL,
+  clientSecret TEXT, -- CIMD clients (e.g., Claude) don't have client_secret
   clientDiscoveryId TEXT,
   disabled INTEGER NOT NULL DEFAULT 0,
   skipConsent INTEGER NOT NULL DEFAULT 0,
@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS oauthClient (
 CREATE TABLE IF NOT EXISTS oauthResource (
   id TEXT PRIMARY KEY NOT NULL,
   identifier TEXT NOT NULL UNIQUE,
-  resourceId TEXT NOT NULL UNIQUE,
+  resourceId TEXT UNIQUE,
   name TEXT NOT NULL,
   accessTokenTtl INTEGER,
   refreshTokenTtl INTEGER,
@@ -231,6 +231,22 @@ CREATE TABLE IF NOT EXISTS oauthClientAssertion (
   assertion TEXT,
   createdAt INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
   expiresAt INTEGER
+);
+
+-- OAuth Authorization Code table - required by @better-auth/oauth-provider
+CREATE TABLE IF NOT EXISTS oauthAuthorizationCode (
+  id TEXT PRIMARY KEY NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  clientId TEXT NOT NULL,
+  userId TEXT NOT NULL,
+  scope TEXT,
+  redirectUri TEXT NOT NULL,
+  codeChallenge TEXT,
+  codeChallengeMethod TEXT,
+  resources TEXT,
+  requestedUserInfoClaims TEXT,
+  expiresAt INTEGER NOT NULL,
+  createdAt INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 );
 
 -- JWK Set table

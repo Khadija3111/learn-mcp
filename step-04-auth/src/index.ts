@@ -1,6 +1,6 @@
-import { betterAuth } from "better-auth/minimal";
+import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
-import { jwt, organization } from "better-auth/plugins";
+import { jwt, organization, emailOTP } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { cimd } from "@better-auth/cimd";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -192,6 +192,13 @@ function createAuth(env: Env, baseURL: string) {
       mcpPlugin,
       cimdPlugin,
       jwt({}),
+      emailOTP({
+        async sendVerificationOTP({ email, otp, type }) {
+          // In production, send email via SendGrid, Resend, etc.
+          // For development, log to console
+          console.log(`[DEV] OTP for ${email}: ${otp} (type: ${type})`);
+        },
+      }),
       organization({ allowUserToCreateOrganization: async ({ user }: any) => true, creatorRole: "member", dynamicAccessControl: { enabled: true, maximumRolesPerOrganization: 10 }, teams: { enabled: false } }),
     ],
     disabledPaths: [],
@@ -327,6 +334,137 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     });
   }
 
+  // Handle sign-up page (for email OTP)
+  if (url.pathname === "/sign-up") {
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create Account - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; }
+    .form-group { margin-bottom: 16px; }
+    label { display: block; margin-bottom: 4px; font-weight: 500; }
+    input { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box; }
+    button { width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
+    button:hover { background: #2563eb; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } input { background: #374151; border-color: #4b5563; color: #f9fafb; } }
+  </style>
+</head>
+<body>
+  <h1>Create Account</h1>
+  <p>Enter your email to create a Stockroom account</p>
+  <form method="POST" action="/sign-up">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" name="email" required autocomplete="email" />
+    </div>
+    <button type="submit">Send Verification Code</button>
+  </form>
+  <p style="margin-top: 16px;"><a href="/sign-in">Already have an account? Sign in</a></p>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
+  // Handle POST /sign-up (email OTP registration)
+  if (request.method === "POST" && url.pathname === "/sign-up") {
+    const authInstance = createAuth(env, baseURL);
+    const formData = await request.formData();
+    const email = formData.get("email") as string;
+
+    if (!email) {
+      return new Response("Email required", { status: 400 });
+    }
+
+    const result = await (authInstance.api as any).signInEmailOTP({
+      body: { email, type: "sign-up", callbackURL: "/mcp" },
+    });
+
+    if (result.error) {
+      return new Response(`Sign up failed: ${result.error.message}`, { status: 400 });
+    }
+
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Check Your Email - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
+    .info { background: #f3f4f6; padding: 16px; border-radius: 8px; margin: 20px 0; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } .info { background: #374151; } }
+  </style>
+</head>
+<body>
+  <h1>Check Your Email</h1>
+  <div class="info">
+    <p>We've sent a verification code to <strong>${email}</strong>.</p>
+    <p>Check your inbox (and spam folder) and enter the code to continue.</p>
+    <p><small>In development, the code is logged to the server console.</small></p>
+  </div>
+  <form method="POST" action="/sign-up/verify">
+    <input type="hidden" name="email" value="${email}" />
+    <div style="margin-bottom: 16px;">
+      <label style="display: block; margin-bottom: 4px; font-weight: 500;">Verification Code</label>
+      <input type="text" name="otp" required autocomplete="one-time-code" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box;" />
+    </div>
+    <button type="submit" style="width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer;">Verify & Create Account</button>
+  </form>
+  <p style="margin-top: 16px;"><a href="/sign-up">Back</a></p>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
+  // Handle POST /sign-up/verify (verify OTP for sign-up)
+  if (request.method === "POST" && url.pathname === "/sign-up/verify") {
+    const authInstance = createAuth(env, baseURL);
+    const formData = await request.formData();
+    const email = formData.get("email") as string;
+    const otp = formData.get("otp") as string;
+
+    if (!email || !otp) {
+      return new Response("Email and OTP required", { status: 400 });
+    }
+
+    const result = await (authInstance.api as any).verifyEmailOTP({
+      body: { email, otp },
+    });
+
+    if (result?.error) {
+      return new Response(`Verification failed: ${result.error.message}`, { status: 400 });
+    }
+
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Account Created - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
+    .success { color: #22c55e; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } }
+  </style>
+</head>
+<body>
+  <h1 class="success">✅ Account Created Successfully</h1>
+  <p>Your account is ready. You can now sign in.</p>
+  <p><a href="/sign-in" style="color: #3b82f6;">Go to Sign In</a></p>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
   // OAuth paths handled by Better Auth
   const oauthPaths = [
     "/.well-known/oauth-authorization-server",
@@ -344,6 +482,139 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     "/error",
   ];
 
+  // Handle POST /sign-in (Better Auth email OTP flow)
+  if (request.method === "POST" && url.pathname === "/sign-in") {
+    const authInstance = createAuth(env, baseURL);
+    const formData = await request.formData();
+    const email = formData.get("email") as string;
+    const password = formData.get("password") as string;
+
+    if (!email) {
+      return new Response("Email required", { status: 400 });
+    }
+
+    // Use Better Auth's email OTP sign-in
+    const result = await (authInstance.api as any).signInEmailOTP({
+      body: { email, type: "sign-in", callbackURL: "/mcp" },
+    });
+
+    if (result.error) {
+      return new Response(`Sign in failed: ${result.error.message}`, { status: 400 });
+    }
+
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Check Your Email - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
+    .info { background: #f3f4f6; padding: 16px; border-radius: 8px; margin: 20px 0; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } .info { background: #374151; } }
+  </style>
+</head>
+<body>
+  <h1>Check Your Email</h1>
+  <div class="info">
+    <p>We've sent a sign-in code to <strong>${email}</strong>.</p>
+    <p>Check your inbox (and spam folder) and enter the code to continue.</p>
+    <p><small>In development, the code is logged to the server console.</small></p>
+  </div>
+  <form method="POST" action="/sign-in/verify">
+    <input type="hidden" name="email" value="${email}" />
+    <div style="margin-bottom: 16px;">
+      <label style="display: block; margin-bottom: 4px; font-weight: 500;">Verification Code</label>
+      <input type="text" name="otp" required autocomplete="one-time-code" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box;" />
+    </div>
+    <button type="submit" style="width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer;">Verify & Sign In</button>
+  </form>
+  <p style="margin-top: 16px;"><a href="/sign-in">Back to sign in</a></p>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
+  // Handle POST /sign-in/verify (verify OTP)
+  if (request.method === "POST" && url.pathname === "/sign-in/verify") {
+    const authInstance = createAuth(env, baseURL);
+    const formData = await request.formData();
+    const email = formData.get("email") as string;
+    const otp = formData.get("otp") as string;
+
+    if (!email || !otp) {
+      return new Response("Email and OTP required", { status: 400 });
+    }
+
+    const result = await (authInstance.api as any).verifyEmailOTP({
+      body: { email, otp },
+    });
+
+    if (result?.error) {
+      return new Response(`Verification failed: ${result.error.message}`, { status: 400 });
+    }
+
+    // Successful sign-in - redirect to MCP or home
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In Successful - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
+    .success { color: #22c55e; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } }
+  </style>
+</head>
+<body>
+  <h1 class="success">✅ Sign In Successful</h1>
+  <p>You are now signed in. You can use this server with your MCP client.</p>
+  <p><a href="/mcp" style="color: #3b82f6;">Go to MCP endpoint</a></p>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
+  // Handle POST /consent (Better Auth OAuth consent endpoint)
+  if (request.method === "POST" && url.pathname === "/consent") {
+    const authInstance = createAuth(env, baseURL);
+    const formData = await request.formData();
+    const accept = formData.get("accept") === "true";
+    const oauthQuery = formData.get("oauth_query") as string;
+
+    // Parse the OAuth query string to get client_id, etc.
+    const params = new URLSearchParams(oauthQuery);
+    const clientId = params.get("client_id") || "";
+
+    // Get user session from cookie
+    const cookieHeader = request.headers.get("cookie") || "";
+
+    // Build body manually to avoid URLSearchParams.entries() issue
+    const bodyParams: Record<string, string> = { accept: accept.toString() };
+    // Use forEach to iterate over URLSearchParams
+    params.forEach((value, key) => {
+      bodyParams[key] = value;
+    });
+
+    // Forward to Better Auth's consent handler
+    const consentRequest = new Request(`${baseURL}/oauth2/consent`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Cookie": cookieHeader,
+      },
+      body: new URLSearchParams(bodyParams),
+    });
+
+    const response = await authInstance.handler(consentRequest);
+    return withCORS(response);
+  }
+
   const isOAuthPath = oauthPaths.some(path => url.pathname.startsWith(path));
   const isProtectedResourceMetadata = url.pathname.startsWith("/.well-known/oauth-protected-resource");
 
@@ -360,13 +631,19 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       }
     }
 
-    // All other OAuth endpoints via router (auth.handler)
-    // @ts-ignore - auth.handler exists
-    if (authInstance.handler && typeof authInstance.handler === "function") {
-      const response = await authInstance.handler(request);
-      return withCORS(response);
+    try {
+      // All other OAuth endpoints via router (auth.handler)
+      // @ts-ignore - auth.handler exists
+      if (authInstance.handler && typeof authInstance.handler === "function") {
+        const response = await authInstance.handler(request);
+        return withCORS(response);
+      }
+      return new Response("OAuth handler not available", { status: 500 });
+    } catch (error) {
+      console.error("OAuth handler exception:", error.message);
+      console.error("Stack:", error.stack);
+      return new Response("Internal Server Error", { status: 500 });
     }
-    return new Response("OAuth handler not available", { status: 500 });
   }
 
   // Route /mcp through MCP server with auth protection
@@ -450,4 +727,16 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   return new Response("Not found", { status: 404 });
 }
 
-export default { fetch: handleRequest };
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await handleRequest(request, env);
+    } catch (error) {
+      console.error("Uncaught handler error:", error);
+      return new Response(JSON.stringify({ error: "internal_server_error", message: error instanceof Error ? error.message : String(error) }), {
+        status: 500,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+  },
+};

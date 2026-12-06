@@ -188,17 +188,15 @@ function createAuth(env: Env, baseURL: string) {
     secret: (globalThis as any).process?.env?.BETTER_AUTH_SECRET || "change-this-to-a-secure-random-string",
     basePath: "/",
     baseURL: baseURL,
+    emailAndPassword: {
+      enabled: true,
+      // No email delivery is configured in this step, so accounts are usable immediately.
+      requireEmailVerification: false,
+    },
     plugins: [
       mcpPlugin,
       cimdPlugin,
       jwt({}),
-      emailOTP({
-        async sendVerificationOTP({ email, otp, type }) {
-          // In production, send email via SendGrid, Resend, etc.
-          // For development, log to console
-          console.log(`[DEV] OTP for ${email}: ${otp} (type: ${type})`);
-        },
-      }),
       organization({ allowUserToCreateOrganization: async ({ user }: any) => true, creatorRole: "member", dynamicAccessControl: { enabled: true, maximumRolesPerOrganization: 10 }, teams: { enabled: false } }),
     ],
     disabledPaths: [],
@@ -354,13 +352,17 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 </head>
 <body>
   <h1>Create Account</h1>
-  <p>Enter your email to create a Stockroom account</p>
+  <p>Enter your email and password to create a Stockroom account</p>
   <form method="POST" action="/sign-up">
     <div class="form-group">
       <label>Email</label>
       <input type="email" name="email" required autocomplete="email" />
     </div>
-    <button type="submit">Send Verification Code</button>
+    <div class="form-group">
+      <label>Password</label>
+      <input type="password" name="password" required autocomplete="new-password" />
+    </div>
+    <button type="submit">Create Account</button>
   </form>
   <p style="margin-top: 16px;"><a href="/sign-in">Already have an account? Sign in</a></p>
 </body>
@@ -370,18 +372,23 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     });
   }
 
-  // Handle POST /sign-up (email OTP registration)
+  // Handle POST /sign-up (email+password registration)
   if (request.method === "POST" && url.pathname === "/sign-up") {
     const authInstance = createAuth(env, baseURL);
     const formData = await request.formData();
     const email = formData.get("email") as string;
+    const password = formData.get("password") as string;
 
     if (!email) {
       return new Response("Email required", { status: 400 });
     }
+    if (!password) {
+      return new Response("Password required", { status: 400 });
+    }
 
-    const result = await (authInstance.api as any).signInEmailOTP({
-      body: { email, type: "sign-up", callbackURL: "/mcp" },
+    const result = await (authInstance.api as any).signUpEmail({
+      body: { email, password },
+      asResponse: true,
     });
 
     if (result.error) {
@@ -393,29 +400,17 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Check Your Email - Stockroom MCP</title>
+  <title>Account Created - Stockroom MCP</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
-    .info { background: #f3f4f6; padding: 16px; border-radius: 8px; margin: 20px 0; }
-    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } .info { background: #374151; } }
+    .success { color: #22c55e; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } }
   </style>
 </head>
 <body>
-  <h1>Check Your Email</h1>
-  <div class="info">
-    <p>We've sent a verification code to <strong>${email}</strong>.</p>
-    <p>Check your inbox (and spam folder) and enter the code to continue.</p>
-    <p><small>In development, the code is logged to the server console.</small></p>
-  </div>
-  <form method="POST" action="/sign-up/verify">
-    <input type="hidden" name="email" value="${email}" />
-    <div style="margin-bottom: 16px;">
-      <label style="display: block; margin-bottom: 4px; font-weight: 500;">Verification Code</label>
-      <input type="text" name="otp" required autocomplete="one-time-code" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box;" />
-    </div>
-    <button type="submit" style="width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer;">Verify & Create Account</button>
-  </form>
-  <p style="margin-top: 16px;"><a href="/sign-up">Back</a></p>
+  <h1 class="success">Account Created Successfully</h1>
+  <p>Your account is ready. You can now sign in.</p>
+  <p><a href="/sign-in" style="color: #3b82f6;">Go to Sign In</a></p>
 </body>
 </html>`, {
       status: 200,
@@ -493,9 +488,9 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       return new Response("Email required", { status: 400 });
     }
 
-    // Use Better Auth's email OTP sign-in
-    const result = await (authInstance.api as any).signInEmailOTP({
-      body: { email, type: "sign-in", callbackURL: "/mcp" },
+    const result = await (authInstance.api as any).signInEmail({
+      body: { email, password },
+      asResponse: true,
     });
 
     if (result.error) {

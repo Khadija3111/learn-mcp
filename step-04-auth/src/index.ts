@@ -158,6 +158,115 @@ function createServer(env: Env, auth: AuthContext) {
 }
 
 /**
+ * Escape a value for safe interpolation into HTML text and attribute values.
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Copy every Set-Cookie header from a Better Auth response onto our redirect response.
+ */
+function forwardSetCookies(target: Headers, source: Response): void {
+  const sourceHeaders = source.headers as any;
+  const cookies: string[] =
+    typeof sourceHeaders.getSetCookie === "function" ? sourceHeaders.getSetCookie() : [];
+  if (cookies.length > 0) {
+    for (const cookie of cookies) target.append("Set-Cookie", cookie);
+  } else {
+    const single = source.headers.get("set-cookie");
+    if (single) target.append("Set-Cookie", single);
+  }
+}
+
+/**
+ * Render the sign-in or sign-up form, carrying the pending OAuth query string
+ * so the flow can resume after authentication.
+ */
+function renderAuthPage(opts: { mode: "sign-in" | "sign-up"; oauthQuery: string; error?: string | null; name?: string; email?: string }): Response {
+  const isSignUp = opts.mode === "sign-up";
+  const title = isSignUp ? "Create Account" : "Sign In";
+  const subtitle = isSignUp ? "Create your Stockroom account" : "Sign in to your Stockroom account";
+  const action = isSignUp ? "/sign-up" : "/sign-in";
+  const otherHref = (isSignUp ? "/sign-in" : "/sign-up") + (opts.oauthQuery ? `?${opts.oauthQuery}` : "");
+  const otherLabel = isSignUp ? "Already have an account? Sign in" : "Create an account";
+  const submitLabel = isSignUp ? "Create Account" : "Sign In";
+
+  const errorBlock = opts.error
+    ? `<div class="error">${escapeHtml(opts.error)}</div>`
+    : "";
+  const nameField = isSignUp
+    ? `<div class="form-group">
+      <label>Name</label>
+      <input type="text" name="name" required autocomplete="name" value="${escapeHtml(opts.name ?? "")}" />
+    </div>`
+    : "";
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; }
+    .form-group { margin-bottom: 16px; }
+    label { display: block; margin-bottom: 4px; font-weight: 500; }
+    input { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box; }
+    button { width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
+    button:hover { background: #2563eb; }
+    .error { background: #fee2e2; color: #b91c1c; padding: 12px; border-radius: 4px; margin-bottom: 16px; font-size: 14px; }
+    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } input { background: #374151; border-color: #4b5563; color: #f9fafb; } .error { background: #7f1d1d; color: #fecaca; } }
+  </style>
+</head>
+<body>
+  <h1>${title}</h1>
+  <p>${subtitle}</p>
+  ${errorBlock}
+  <form method="POST" action="${action}">
+    <input type="hidden" name="oauth_query" value="${escapeHtml(opts.oauthQuery)}" />
+    ${nameField}
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" name="email" required autocomplete="email" value="${escapeHtml(opts.email ?? "")}" />
+    </div>
+    <div class="form-group">
+      <label>Password</label>
+      <input type="password" name="password" required autocomplete="${isSignUp ? "new-password" : "current-password"}" />
+    </div>
+    <button type="submit">${submitLabel}</button>
+  </form>
+  <p style="margin-top: 16px;"><a href="${otherHref}">${otherLabel}</a></p>
+</body>
+</html>`;
+
+  return new Response(html, { status: opts.error ? 400 : 200, headers: { "Content-Type": "text/html" } });
+}
+
+/**
+ * Read a JSON or text error message out of a failed Better Auth response.
+ */
+async function readAuthError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data: any = await res.clone().json();
+    return data?.message || data?.error?.message || data?.error || fallback;
+  } catch {
+    try {
+      const text = (await res.clone().text()).trim();
+      if (text) return text.slice(0, 300);
+    } catch {
+      // ignore
+    }
+    return fallback;
+  }
+}
+
+/**
  * Create Better Auth instance with per-request env (D1 binding, secrets)
  */
 function createAuth(env: Env, baseURL: string) {
@@ -248,43 +357,8 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   }
 
   // Handle sign-in page (loginPage)
-  if (url.pathname === "/sign-in") {
-    return new Response(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sign In - Stockroom MCP</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; }
-    .form-group { margin-bottom: 16px; }
-    label { display: block; margin-bottom: 4px; font-weight: 500; }
-    input { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box; }
-    button { width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
-    button:hover { background: #2563eb; }
-    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } input { background: #374151; border-color: #4b5563; color: #f9fafb; } }
-  </style>
-</head>
-<body>
-  <h1>Sign In</h1>
-  <p>Sign in to your Stockroom account</p>
-  <form method="POST" action="/sign-in">
-    <div class="form-group">
-      <label>Email</label>
-      <input type="email" name="email" required autocomplete="email" />
-    </div>
-    <div class="form-group">
-      <label>Password</label>
-      <input type="password" name="password" required autocomplete="current-password" />
-    </div>
-    <button type="submit">Sign In</button>
-  </form>
-  <p style="margin-top: 16px;"><a href="/sign-up">Create an account</a></p>
-</body>
-</html>`, {
-      status: 200,
-      headers: { "Content-Type": "text/html" }
-    });
+  if (request.method === "GET" && url.pathname === "/sign-in") {
+    return renderAuthPage({ mode: "sign-in", oauthQuery: url.searchParams.toString() });
   }
 
   // Handle consent page (consentPage) - GET shows consent form
@@ -332,93 +406,41 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     });
   }
 
-  // Handle sign-up page (for email OTP)
-  if (url.pathname === "/sign-up") {
-    return new Response(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Create Account - Stockroom MCP</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; }
-    .form-group { margin-bottom: 16px; }
-    label { display: block; margin-bottom: 4px; font-weight: 500; }
-    input { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box; }
-    button { width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
-    button:hover { background: #2563eb; }
-    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } input { background: #374151; border-color: #4b5563; color: #f9fafb; } }
-  </style>
-</head>
-<body>
-  <h1>Create Account</h1>
-  <p>Enter your email and password to create a Stockroom account</p>
-  <form method="POST" action="/sign-up">
-    <div class="form-group">
-      <label>Email</label>
-      <input type="email" name="email" required autocomplete="email" />
-    </div>
-    <div class="form-group">
-      <label>Password</label>
-      <input type="password" name="password" required autocomplete="new-password" />
-    </div>
-    <button type="submit">Create Account</button>
-  </form>
-  <p style="margin-top: 16px;"><a href="/sign-in">Already have an account? Sign in</a></p>
-</body>
-</html>`, {
-      status: 200,
-      headers: { "Content-Type": "text/html" }
-    });
+  // Handle sign-up page
+  if (request.method === "GET" && url.pathname === "/sign-up") {
+    return renderAuthPage({ mode: "sign-up", oauthQuery: url.searchParams.toString() });
   }
 
   // Handle POST /sign-up (email+password registration)
   if (request.method === "POST" && url.pathname === "/sign-up") {
     const authInstance = createAuth(env, baseURL);
     const formData = await request.formData();
-    const email = formData.get("email") as string;
-    const password = formData.get("password") as string;
+    const name = ((formData.get("name") as string) || "").trim();
+    const email = ((formData.get("email") as string) || "").trim();
+    const password = (formData.get("password") as string) || "";
+    const oauthQuery = ((formData.get("oauth_query") as string) || "").trim();
 
-    if (!email) {
-      return new Response("Email required", { status: 400 });
-    }
-    if (!password) {
-      return new Response("Password required", { status: 400 });
+    if (!name || !email || !password) {
+      return renderAuthPage({ mode: "sign-up", oauthQuery, error: "Name, email and password are all required.", name, email });
     }
 
-    const result = await (authInstance.api as any).signUpEmail({
-      body: { email, password },
+    const res = await (authInstance.api as any).signUpEmail({
+      body: { name, email, password },
+      headers: request.headers,
       asResponse: true,
     });
 
-    if (result.error) {
-      return new Response(`Sign up failed: ${result.error.message}`, { status: 400 });
+    if (!res.ok) {
+      const message = await readAuthError(res, "Sign up failed. Please try again.");
+      return renderAuthPage({ mode: "sign-up", oauthQuery, error: message, name, email });
     }
 
-    return new Response(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Account Created - Stockroom MCP</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
-    .success { color: #22c55e; }
-    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } }
-  </style>
-</head>
-<body>
-  <h1 class="success">Account Created Successfully</h1>
-  <p>Your account is ready. You can now sign in.</p>
-  <p><a href="/sign-in" style="color: #3b82f6;">Go to Sign In</a></p>
-</body>
-</html>`, {
-      status: 200,
-      headers: { "Content-Type": "text/html" }
-    });
+    // Account created and user is signed in: resume the OAuth flow.
+    const next = oauthQuery ? `/oauth2/authorize?${oauthQuery}` : "/";
+    const headers = new Headers({ Location: next });
+    forwardSetCookies(headers, res);
+    return new Response(null, { status: 302, headers });
   }
-
-  // Handle POST /sign-up/verify (verify OTP for sign-up)
   if (request.method === "POST" && url.pathname === "/sign-up/verify") {
     const authInstance = createAuth(env, baseURL);
     const formData = await request.formData();
@@ -477,62 +499,34 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     "/error",
   ];
 
-  // Handle POST /sign-in (Better Auth email OTP flow)
+  // Handle POST /sign-in (email+password)
   if (request.method === "POST" && url.pathname === "/sign-in") {
     const authInstance = createAuth(env, baseURL);
     const formData = await request.formData();
-    const email = formData.get("email") as string;
-    const password = formData.get("password") as string;
+    const email = ((formData.get("email") as string) || "").trim();
+    const password = (formData.get("password") as string) || "";
+    const oauthQuery = ((formData.get("oauth_query") as string) || "").trim();
 
-    if (!email) {
-      return new Response("Email required", { status: 400 });
+    if (!email || !password) {
+      return renderAuthPage({ mode: "sign-in", oauthQuery, error: "Email and password are required.", email });
     }
 
-    const result = await (authInstance.api as any).signInEmail({
+    const res = await (authInstance.api as any).signInEmail({
       body: { email, password },
+      headers: request.headers,
       asResponse: true,
     });
 
-    if (result.error) {
-      return new Response(`Sign in failed: ${result.error.message}`, { status: 400 });
+    if (!res.ok) {
+      const message = await readAuthError(res, "Sign in failed. Check your email and password.");
+      return renderAuthPage({ mode: "sign-in", oauthQuery, error: message, email });
     }
 
-    return new Response(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Check Your Email - Stockroom MCP</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; text-align: center; }
-    .info { background: #f3f4f6; padding: 16px; border-radius: 8px; margin: 20px 0; }
-    @media (prefers-color-scheme: dark) { body { background: #111827; color: #f9fafb; } .info { background: #374151; } }
-  </style>
-</head>
-<body>
-  <h1>Check Your Email</h1>
-  <div class="info">
-    <p>We've sent a sign-in code to <strong>${email}</strong>.</p>
-    <p>Check your inbox (and spam folder) and enter the code to continue.</p>
-    <p><small>In development, the code is logged to the server console.</small></p>
-  </div>
-  <form method="POST" action="/sign-in/verify">
-    <input type="hidden" name="email" value="${email}" />
-    <div style="margin-bottom: 16px;">
-      <label style="display: block; margin-bottom: 4px; font-weight: 500;">Verification Code</label>
-      <input type="text" name="otp" required autocomplete="one-time-code" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box;" />
-    </div>
-    <button type="submit" style="width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer;">Verify & Sign In</button>
-  </form>
-  <p style="margin-top: 16px;"><a href="/sign-in">Back to sign in</a></p>
-</body>
-</html>`, {
-      status: 200,
-      headers: { "Content-Type": "text/html" }
-    });
+    const next = oauthQuery ? `/oauth2/authorize?${oauthQuery}` : "/";
+    const headers = new Headers({ Location: next });
+    forwardSetCookies(headers, res);
+    return new Response(null, { status: 302, headers });
   }
-
-  // Handle POST /sign-in/verify (verify OTP)
   if (request.method === "POST" && url.pathname === "/sign-in/verify") {
     const authInstance = createAuth(env, baseURL);
     const formData = await request.formData();

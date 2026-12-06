@@ -178,7 +178,7 @@ function createAuth(env: Env, baseURL: string) {
     return response;
   };
 
-  const mcpPlugin = mcp({ loginPage: "/sign-in", consentPage: "/consent", resource: `${baseURL}/mcp`, resourceSeedMode: "insertOnly", resourceSeedScope: "process" });
+  const mcpPlugin = mcp({ loginPage: "/sign-in", consentPage: "/consent", resource: `${baseURL}/mcp`, resources: [] });
   const cimdPlugin = cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" });
 
   const db = drizzle(env.DB as any);

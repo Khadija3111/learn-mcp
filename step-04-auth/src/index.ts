@@ -1,20 +1,22 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
-import { jwt, organization, emailOTP } from "better-auth/plugins";
-import { mcp } from "@better-auth/mcp";
+import { jwt, emailOTP } from "better-auth/plugins";
+import { organization as organizationPlugin } from "better-auth/plugins";
+import { mcp, requireMcpAuth } from "@better-auth/mcp";
 import { cimd } from "@better-auth/cimd";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { drizzle } from "drizzle-orm/d1";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { schema } from "./auth-schema";
+import { schema, member, user, organization as orgTable } from "./auth-schema";
 
 /**
  * CORS headers for public metadata endpoints
  */
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
@@ -43,7 +45,7 @@ interface NoteRecord { id: string; title: string; content: string; createdAt: st
 
 interface AuthContext {
   userId: string;
-  orgId: string | null;
+  orgId: string;
   role: string;
 }
 
@@ -87,13 +89,19 @@ function createServer(env: Env, auth: AuthContext) {
     if (role !== "admin") {
       return { content: [{ type: "text", text: "Forbidden: Only company admins can list members." }], isError: true };
     }
-    const db = (env.DB as any);
-    const members = await db.selectFrom("member")
-      .innerJoin("user", "user.id", "member.userId")
-      .select(["member.userId", "user.name", "user.email", "member.role", "member.createdAt"])
-      .where("member.organizationId", "=", orgId)
-      .execute();
-    return { content: [{ type: "text", text: `Company members (${members.length}):\n` + members.map((m: any) => `- ${m.name} (${m.email}) — ${m.role}`).join("\n") }], structuredContent: { members } };
+    const db = drizzle(env.DB as any);
+    const members = await db
+      .select({
+        userId: member.userId,
+        name: user.name,
+        email: user.email,
+        role: member.role,
+        createdAt: member.createdAt,
+      })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(eq(member.organizationId, orgId));
+    return { content: [{ type: "text", text: `Company members (${members.length}):\n` + members.map((m) => `- ${m.name} (${m.email}) — ${m.role}`).join("\n") }], structuredContent: { members } };
   });
 
   server.registerResource(
@@ -306,9 +314,71 @@ function createAuth(env: Env, baseURL: string) {
       mcpPlugin,
       cimdPlugin,
       jwt({}),
-      organization({ allowUserToCreateOrganization: async ({ user }: any) => true, creatorRole: "member", dynamicAccessControl: { enabled: true, maximumRolesPerOrganization: 10 }, teams: { enabled: false } }),
+      organizationPlugin({ allowUserToCreateOrganization: async ({ user }: any) => true, creatorRole: "admin", teams: { enabled: false } }),
     ],
     disabledPaths: [],
+    // Create a personal company when the user signs up using database hooks.
+    // databaseHooks.user.create.after: after the user row is created, check if the user already
+    // has a membership; if not, create an organization and membership with the
+    // configured creatorRole (admin). databaseHooks.session.create.before: ensure
+    // activeOrganizationId is set from the user's first membership before the session
+    // becomes active. No hooks.after.user, no internalAdapter.api.
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (newUser: any) => {
+            try {
+              // Drizzle lookup: check if user already has a membership
+              const existing = await db
+                .select({ id: member.id })
+                .from(member)
+                .where(eq(member.userId, newUser.id))
+                .limit(1);
+              if (existing[0]) return; // already has membership - skip (idempotent)
+
+              // No membership: create org + membership via API
+              // Use the organization plugin's createOrganization API.
+              // userId is provided without a session (isSystemAction path).
+              // Note: auth.api.createOrganization may not be typed; use any
+              const authAny = auth as any;
+              if (authAny.api?.createOrganization) {
+                await authAny.api.createOrganization({
+                  body: {
+                    name: `Company ${newUser?.name || newUser.email}`,
+                    slug: `company-${newUser.id}`,
+                    userId: newUser.id
+                  }
+                });
+              }
+            } catch (err) {
+              // Log but never block sign-up
+              console.error("[hook] user.create.after failed:", err instanceof Error ? err.message : String(err));
+            }
+          }
+        }
+      },
+      session: {
+        create: {
+          before: async (data: any, context: any) => {
+            try {
+              // Ensure activeOrganizationId is set from the user's first membership
+              const existing = await db
+                .select({ organizationId: member.organizationId })
+                .from(member)
+                .where(eq(member.userId, data.userId))
+                .limit(1);
+              if (existing[0] && !data.activeOrganizationId) {
+                return { data: { ...data, activeOrganizationId: existing[0].organizationId } };
+              }
+              console.log("[hook] session.create.before: no membership found; activeOrganizationId will be resolved by /mcp handler");
+            } catch (err) {
+              console.error("[hook] session.create.before failed:", err instanceof Error ? err.message : String(err));
+            }
+            return { data };
+          }
+        }
+      }
+    }
   });
 
   return auth;
@@ -364,7 +434,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   // Handle consent page (consentPage) - GET shows consent form
   if (request.method === "GET" && url.pathname === "/consent") {
     // Preserve the exact raw query string so Better Auth's HMAC signature validates when we round-trip it back on submit. Never reconstruct via URLSearchParams — re-encoding changes '+' / '%20' and breaks the sig.
-    const rawQuery = request.url.includes("?") ? request.url.split("?")[1] : "";
+    const rawQuery = new URL(request.url).search.slice(1);
     const params = new URLSearchParams(rawQuery);
     const clientId = params.get("client_id") || "Unknown";
     const scope = params.get("scope") || "";
@@ -392,12 +462,13 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 <body>
   <h1>Authorize Application</h1>
   <div class="info">
-    <strong>Client ID:</strong> ${clientId}<br>
+    <strong>Client ID:</strong> ${escapeHtml(clientId)}<br>
+    <strong>Redirect URI:</strong> ${escapeHtml(redirectUri)}<br>
     <strong>Requested Scopes:</strong><br>
-    ${scope.split(" ").map(s => `<span class="scope">${s}</span>`).join(" ")}
+    ${scope.split(" ").map(s => `<span class="scope">${escapeHtml(s)}</span>`).join(" ")}
   </div>
   <form method="POST" action="/consent">
-    <input type="hidden" name="oauth_query" value="${oauthQuery}" />
+    <input type="hidden" name="oauth_query" value="${escapeHtml(rawQuery)}" />
     <div class="btn-group">
       <button type="submit" name="accept" value="true" class="btn-approve">Allow</button>
       <button type="submit" name="accept" value="false" class="btn-deny">Deny</button>
@@ -588,25 +659,57 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     const cookieHeader = request.headers.get("cookie") || "";
 
     // Build body manually to avoid URLSearchParams.entries() issue
-    const bodyParams: Record<string, string> = { accept: accept.toString() };
+    // accept is already a boolean from the form comparison (line 651); keep it boolean
+    const bodyParams: Record<string, unknown> = { accept, oauth_query: oauthQuery };
     // Use forEach to iterate over URLSearchParams
     params.forEach((value, key) => {
-      bodyParams[key] = value;
+      // Only add non-accept fields; accept and oauth_query are set above
+      if (key !== "accept" && key !== "oauth_query") bodyParams[key] = value;
     });
 
     // Forward to Better Auth's consent handler
+    // Better Auth expects application/json for consent requests, and requires Origin header
     const consentRequest = new Request(`${baseURL}/oauth2/consent`, {
       method: "POST",
       headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Type": "application/json",
+        "Origin": baseURL,
         "Cookie": cookieHeader,
       },
-      body: new URLSearchParams(bodyParams),
+      body: JSON.stringify(bodyParams),
     });
 
     const response = await authInstance.handler(consentRequest);
+
+    // Better Auth returns either a redirect response (3xx) or a JSON body
+    // { redirect: true, url } for the consent result. Follow the redirect
+    // automatically so the browser goes to the OAuth callback URL instead of
+    // showing raw JSON.
+    const status = response.status;
+    const location = response.headers.get("location");
+    if (status >= 300 && status < 400 && location) {
+      const redirectResp = new Response(null, { status, headers: { location } });
+      forwardSetCookies(redirectResp.headers, response);
+      return withCORS(redirectResp);
+    }
+
+    try {
+      const jsonBody = await resCloneBody(response);
+      if (jsonBody && typeof jsonBody === "object" && (jsonBody as any).redirect === true && (jsonBody as any).url) {
+        const redirectResp = new Response(null, { status: 302, headers: { Location: (jsonBody as any).url } });
+        forwardSetCookies(redirectResp.headers, response);
+        return withCORS(redirectResp);
+      }
+    } catch {
+      // not JSON; fall through to return original response
+    }
+
     return withCORS(response);
   }
+
+function resCloneBody(resp: Response): Promise<any> {
+  return resp.clone().json();
+}
 
   const isOAuthPath = oauthPaths.some(path => url.pathname.startsWith(path));
   const isProtectedResourceMetadata = url.pathname.startsWith("/.well-known/oauth-protected-resource");
@@ -633,8 +736,9 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       }
       return new Response("OAuth handler not available", { status: 500 });
     } catch (error) {
-      console.error("OAuth handler exception:", error.message);
-      console.error("Stack:", error.stack);
+      const err = error as Error;
+      console.error("OAuth handler exception:", err.message);
+      console.error("Stack:", err.stack);
       return new Response("Internal Server Error", { status: 500 });
     }
   }
@@ -644,77 +748,61 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     const authInstance = createAuth(env, baseURL);
     const expectedAud = `${baseURL}/mcp`;
 
-    // Verify bearer token from Authorization header
-    const authHeader = request.headers.get("Authorization");
-    let userId: string | null = null;
-    let orgId: string | null = null;
-    let role: string = "member";
+    // Protect /mcp using requireMcpAuth from the @better-auth/mcp plugin.
+    // This handles JWKS fetching, token verification (signature, issuer, audience, expiry),
+    // and returns the verified JWT payload to our handler.
+    // Must pass resource=expectedAud because tokens were issued with that audience.
+    const handler = requireMcpAuth(authInstance, async (request, accessTokenClaims) => {
+      // accessTokenClaims is the verified JWT payload
+      // Get userId from the 'sub' claim
+      const userId = accessTokenClaims.sub as string | null;
 
-    if (authHeader?.startsWith("Bearer ")) {
-      const token = authHeader.slice(7);
-      try {
-        // @ts-ignore - verifyToken is on the auth instance
-        const verified = await authInstance.api.verifyToken({ token });
-        if (verified?.user) {
-          // Validate token audience (aud) — must contain the MCP resource URL
-          const tokenAud = verified.token?.aud;
-          const audValid = Array.isArray(tokenAud)
-            ? tokenAud.includes(expectedAud)
-            : tokenAud === expectedAud;
-          if (!audValid) {
-            // Token not issued for this resource
-            userId = null;
-          } else {
-            userId = verified.user.id;
+      // Get orgId and role from fresh membership lookup
+      let orgId: string | null = null;
+      let role: string = "member";
 
-            // Get orgId from session's activeOrganizationId (set during OAuth flow when user chose company)
-            if (verified.session?.activeOrganizationId) {
-              orgId = verified.session.activeOrganizationId;
-            }
-
-            // ALWAYS do fresh membership lookup for (userId, orgId) to get current role
-            // This runs on every request — no cached/stale role
-            if (orgId && userId) {
-              const db = (env.DB as any);
-              const member = await db.selectFrom("member")
-                .select(["organizationId", "role"])
-                .where("userId", "=", userId)
-                .where("organizationId", "=", orgId)
-                .executeTakeFirst();
-              if (member) {
-                orgId = member.organizationId;
-                role = member.role || "member";
-              } else {
-                // User not a member of this org anymore — token invalid for this resource
-                userId = null;
-              }
-            }
-          }
+      if (userId) {
+        const db = drizzle(env.DB as any);
+        const existingMember = await db
+          .select({ organizationId: member.organizationId, role: member.role })
+          .from(member)
+          .where(eq(member.userId, userId))
+          .limit(1);
+        const mem = existingMember[0];
+        if (mem) {
+          orgId = mem.organizationId;
+          role = mem.role || "member";
         }
-      } catch (e) {
-        // Invalid/expired token - will return 401 below
       }
-    }
 
-    // If no valid token, return 401 with discovery info
-    if (!userId) {
-      return withCORS(new Response(JSON.stringify({
-        error: "unauthorized",
-        error_description: "Valid bearer token required. See /.well-known/oauth-protected-resource for authorization server details.",
-      }), {
-        status: 401,
-        headers: {
-          "Content-Type": "application/json",
-          "WWW-Authenticate": `Bearer realm="${baseURL}", resource_metadata="${baseURL}/.well-known/oauth-protected-resource"`,
-        },
-      }));
-    }
+      // If no membership, return 403 before createServer
+      if (!orgId) {
+        return withCORS(new Response(JSON.stringify({
+          error: "forbidden",
+          error_description: "User has no company membership",
+        }), {
+          status: 403,
+          headers: {
+            "Content-Type": "application/json",
+            "WWW-Authenticate": `Bearer resource_metadata="${baseURL}/.well-known/oauth-protected-resource/mcp"`,
+          },
+        }));
+      }
 
-    // Create server with auth context
-    const server = createServer(env, { userId, orgId: orgId!, role });
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    await server.connect(transport);
-    return transport.handleRequest(request);
+      // Create MCP server with auth context
+      const server = createServer(env, { userId: userId as string, orgId: orgId as string, role });
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await server.connect(transport);
+      const resp = await transport.handleRequest(request);
+      return resp;
+    }, { resource: expectedAud });
+
+    try {
+      return await handler(request);
+    } catch (error) {
+      // requireMcpAuth throws on verification failure (401)
+      throw error;
+    }
   }
 
   return new Response("Not found", { status: 404 });

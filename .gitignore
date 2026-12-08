@@ -17,3 +17,5 @@ coverage/
 
 # OS and editor clutter
 .DS_Store
+step-04-auth/backup.sql
+step-04-auth/.dev.vars

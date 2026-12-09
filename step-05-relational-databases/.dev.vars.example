@@ -1,0 +1,18 @@
+# Example environment variables for local development
+# Copy this file to .dev.vars and fill in your values
+# DO NOT commit .dev.vars to version control
+
+# Better Auth secret (generate with: openssl rand -base64 32)
+BETTER_AUTH_SECRET=your-better-auth-secret-here
+
+# Base URL for OAuth callbacks (use http://localhost:8787 for local dev)
+# Update to your deployed Worker URL for production
+BASE_URL=http://localhost:8787
+
+# Neon database URL (readonly pooled, mcp_readonly role) — for the Worker
+# Get from Neon console: pooled connection string on dev branch, swap user to mcp_readonly
+DATABASE_URL=postgresql://mcp_readonly:password@ep-xxx-pooler.neon.tech/step-05?sslmode=require
+
+# Neon direct connection URL (owner role) — for migration scripts only
+# Get from Neon console: direct connection string on dev branch
+MIGRATE_DATABASE_URL=postgresql://owner:password@ep-xxx.neon.tech/step-05?sslmode=require

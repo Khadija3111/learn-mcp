@@ -1,4 +1,4 @@
-import { betterAuth } from "better-auth";
+﻿import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { jwt, emailOTP } from "better-auth/plugins";
 import { organization as organizationPlugin } from "better-auth/plugins";
@@ -11,6 +11,7 @@ import { neon } from "@neondatabase/serverless";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { schema, member, user, organization as orgTable } from "./auth-schema";
+import * as queries from "./queries";
 
 /**
  * CORS headers for public metadata endpoints
@@ -27,7 +28,7 @@ const corsHeaders = {
 function withCORS(response: Response): Response {
   const newHeaders = new Headers(response.headers);
   for (const [key, value] of Object.entries(corsHeaders)) newHeaders.set(key, value);
-  return Response(response.body, { status: response.status, statusText: response.statusText, headers: newHeaders });
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: newHeaders });
 }
 
 interface Env {
@@ -70,272 +71,119 @@ function createServer(env: Env, auth: AuthContext) {
       .from(member)
       .innerJoin(user, eq(user.id, member.userId))
       .where(eq(member.organizationId, orgId));
-    return { content: [{ type: "text", text: `Company members (${members.length}):\n` + members.map((m) => `- ${m.name} (${m.email}) — ${m.role}`).join("\n") }], structuredContent: { members } };
+    return { content: [{ type: "text", text: `Company members (${members.length}):\n` + members.map((m) => `- ${m.name} (${m.email}) â€” ${m.role}`).join("\n") }], structuredContent: { members } };
   });
 
   // --- describe_schema: lists tables, columns, types and keys from information_schema ---
   // for public and staging schemas. Does NOT need org_id because the schema isn't tenant data.
   // Use: when a user asks "what tables do we have" or "show me the schema".
-  // Caution: returns meta — not tenant-scoped; always pair with a business question tool.
-  server.tool("describe_schema", "List all tables, columns, types and keys (primary/foreign) from information_schema for public and staging schemas. No org_id needed; schema is shared.", { readOnlyHint: true, openWorldHint: false }, async () => {
-    // Get table info from information_schema for public schema
-    const publicTables = await sql.query(`
-      SELECT table_name, column_name, data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-      ORDER BY table_name, ordinal_position
-    `);
-    // Get PK/FK info from table_constraints for public schema
-    const publicKeys = await sql.query(`
-      SELECT table_name, constraint_type, column_name, constraint_name
-      FROM information_schema.table_constraints
-      WHERE table_schema = 'public'
-      ORDER BY table_name, constraint_name
-    `);
-    // Get table info from information_schema for staging schema
-    const stagingTables = await sql.query(`
-      SELECT table_name, column_name, data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = 'staging'
-      ORDER BY table_name, ordinal_position
-    `);
-    const stagingKeys = await sql.query(`
-      SELECT table_name, constraint_type, column_name, constraint_name
-      FROM information_schema.table_constraints
-      WHERE table_schema = 'staging'
-      ORDER BY table_name, constraint_name
-    `);
-    const result = {
-      public: { tables: publicTables, keys: publicKeys },
-      staging: { tables: stagingTables, keys: stagingKeys }
-    };
-    return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: result };
-  });
+  // Caution: returns meta â€” not tenant-scoped; always pair with a business question tool.
+  server.tool(
+    "describe_schema",
+    "List all tables, columns, types and keys (primary/foreign) from information_schema for public and staging schemas. No org_id needed; schema is shared.",
+    {},
+    { readOnlyHint: true, openWorldHint: false },
+    async () => {
+      return queries.getSchemaInfo(sql);
+    }
+  );
 
   // --- answer_business_question: 10 fixed parameterized questions scoped to org_id ---
-  // Each query uses LIMIT, casts numbers with ::int/::float8, and includes org_id in ON clause.
+  // Each query uses LIMIT, casts numbers with ::text, and includes org_id in ON clause.
   // Optional: limit (integer 1-50, default 50), year (integer 2000-2100, defaults to 2024).
-  server.tool("answer_business_question", "Ask a fixed business question about the data, scoped to the session's org_id. Input: enum of 10 question names, plus optional limit (1-50, default 50) and year (2000-2100). Returns numbers as proper numeric types.", { readOnlyHint: true, openWorldHint: false }, async ({ question, limit, year }: { question: string; limit?: number; year?: number }) => {
-    // Validate: question must be one of the 10 enum values
-    // Validate: limit is integer 1-50, default 10
-    // Validate: year is integer 2000-2100, defaults to 2024
-    const validatedLimit = limit !== undefined ? Math.max(1, Math.min(50, limit)) : 50;
-    const validatedYear = year !== undefined ? Math.max(2000, Math.min(2100, year)) : 2024;
+  server.tool(
+    "answer_business_question",
+    "Ask a fixed business question about the data, scoped to the session's org_id. Input: enum of 10 question names, plus optional limit (1-50, default 50) and year (2000-2100). Returns numbers as proper numeric types.",
+    {
+      question: z.enum([
+        "monthly_revenue",
+        "top_products",
+        "best_customers",
+        "revenue_by_category",
+        "revenue_by_city",
+        "average_order_value",
+        "orders_per_month",
+        "new_customers_per_month",
+        "repeat_customers",
+        "price_paid_vs_list_price"
+      ]),
+      limit: z.number().int().min(1).max(50).optional(),
+      year: z.number().int().min(2000).max(2100).optional()
+    },
+    { readOnlyHint: true, openWorldHint: false },
+    async ({ question, limit, year }) => {
+      const validatedLimit = limit ?? 50;
+      const validatedYear = year ?? 2024;
 
-    const results: Record<string, any> = {};
+      const results: Record<string, any> = {};
 
-    switch (question) {
-      case "monthly_revenue": {
-        // Total revenue per month for the given year
-        const revenue = await sql.query(`
-          SELECT
-            TO_CHAR(order_date, 'YYYY-MM') AS month,
-            SUM(unit_price::float8 * quantity::float8)::text AS revenue
-          FROM public.order_items
-          JOIN public.orders ON public.orders.org_id = public.order_items.org_id AND public.orders.order_id = public.order_items.order_id
-          WHERE EXTRACT(YEAR FROM order_date) = $1
-            AND public.order_items.org_id = $2
-          GROUP BY TO_CHAR(order_date, 'YYYY-MM')
-          ORDER BY month
-          LIMIT $3;
-        `, [validatedYear, orgId, validatedLimit]);
-        results.monthly_revenue = revenue;
-        break;
+      switch (question) {
+        case "monthly_revenue":
+          results.monthly_revenue = await queries.getMonthlyRevenue(sql, orgId, validatedYear, validatedLimit);
+          break;
+        case "top_products":
+          results.top_products = await queries.getTopProducts(sql, orgId, validatedLimit);
+          break;
+        case "best_customers":
+          results.best_customers = await queries.getBestCustomers(sql, orgId, validatedLimit);
+          break;
+        case "revenue_by_category":
+          results.revenue_by_category = await queries.getRevenueByCategory(sql, orgId, validatedLimit);
+          break;
+        case "revenue_by_city":
+          results.revenue_by_city = await queries.getRevenueByCity(sql, orgId, validatedLimit);
+          break;
+        case "average_order_value":
+          results.average_order_value = await queries.getAverageOrderValue(sql, orgId);
+          break;
+        case "orders_per_month":
+          results.orders_per_month = await queries.getOrdersPerMonth(sql, orgId, validatedLimit);
+          break;
+        case "new_customers_per_month":
+          results.new_customers_per_month = await queries.getNewCustomersPerMonth(sql, orgId, validatedLimit);
+          break;
+        case "repeat_customers":
+          results.repeat_customers = await queries.getRepeatCustomers(sql, orgId);
+          break;
+        case "price_paid_vs_list_price":
+          results.price_paid_vs_list_price = await queries.getPricePaidVsListPrice(sql, orgId, validatedLimit);
+          break;
+        default:
+          results.error = "Invalid question parameter";
       }
-      case "top_products": {
-        // Products by total quantity sold
-        const products = await sql.query(`
-          SELECT product_name::text, SUM(quantity::int)::text AS total_quantity
-          FROM public.order_items
-          WHERE public.order_items.org_id = $1
-          GROUP BY product_name
-          ORDER BY total_quantity DESC
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.top_products = products;
-        break;
-      }
-      case "best_customers": {
-        // Customers by order count
-        const customers = await sql.query(`
-          SELECT c.name::text, c.email::text, COUNT(DISTINCT o.order_id)::text AS order_count
-          FROM public.orders o
-          JOIN public.customers c ON c.org_id = o.org_id AND c.customer_id = o.customer_id
-          WHERE c.org_id = $1
-          GROUP BY c.name, c.email
-          ORDER BY order_count DESC
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.best_customers = customers;
-        break;
-      }
-      case "revenue_by_category": {
-        // Revenue by product category
-        const rev = await sql.query(`
-          SELECT p.category::text, SUM(oi.unit_price::float8 * oi.quantity::float8)::text AS revenue
-          FROM public.order_items oi
-          JOIN public.products p ON p.org_id = oi.org_id AND p.product_id = oi.product_id
-          WHERE p.org_id = $1
-          GROUP BY p.category
-          ORDER BY revenue DESC
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.revenue_by_category = rev;
-        break;
-      }
-      case "revenue_by_city": {
-        // Revenue by customer city
-        const rev = await sql.query(`
-          SELECT c.city::text, SUM(oi.unit_price::float8 * oi.quantity::float8)::text AS revenue
-          FROM public.order_items oi
-          JOIN public.orders o ON o.org_id = oi.org_id AND o.order_id = oi.order_id
-          JOIN public.customers c ON c.org_id = o.org_id AND c.customer_id = o.customer_id
-          WHERE c.org_id = $1
-          GROUP BY c.city
-          ORDER BY revenue DESC
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.revenue_by_city = rev;
-        break;
-      }
-      case "average_order_value": {
-        // Average order total (revenue / number of distinct products in order)
-        const aoa = await sql.query(`
-          SELECT AVG(sub.total)::text AS average_order_value
-          FROM (
-            SELECT SUM(oi.unit_price::float8 * oi.quantity::float8)::text AS total
-            FROM public.order_items oi
-            JOIN public.orders o ON o.org_id = oi.org_id AND o.order_id = oi.order_id
-            WHERE o.org_id = $1
-            GROUP BY o.order_id
-          ) sub;
-        `, [orgId]);
-        results.average_order_value = aoa;
-        break;
-      }
-      case "orders_per_month": {
-        // Number of orders per month
-        const om = await sql.query(`
-          SELECT TO_CHAR(order_date, 'YYYY-MM') AS month, COUNT(*)::text AS order_count
-          FROM public.orders
-          WHERE org_id = $1
-          GROUP BY TO_CHAR(order_date, 'YYYY-MM')
-          ORDER BY month
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.orders_per_month = om;
-        break;
-      }
-      case "new_customers_per_month": {
-        // New customers per month (first order date)
-        const ncm = await sql.query(`
-          SELECT TO_CHAR(MIN(order_date), 'YYYY-MM') AS month, COUNT(*)::text AS new_customers
-          FROM public.orders
-          WHERE org_id = $1
-          GROUP BY TO_CHAR(MIN(order_date), 'YYYY-MM')
-          ORDER BY month
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.new_customers_per_month = ncm;
-        break;
-      }
-      case "repeat_customers": {
-        // Customers with more than one order
-        const rc = await sql.query(`
-          SELECT COUNT(DISTINCT customer_id)::text AS repeat_customers
-          FROM public.orders
-          WHERE org_id = $1
-          GROUP BY customer_id
-          HAVING COUNT(*) > 1;
-        `, [orgId]);
-        results.repeat_customers = rc;
-        break;
-      }
-      case "price_paid_vs_list_price": {
-        // Compare price paid (order_items.unit_price) vs product list_price
-        const ppvl = await sql.query(`
-          SELECT oi.product_id::text,
-            p.list_price::float8 AS list_price,
-            oi.unit_price::float8 AS price_paid,
-            (oi.unit_price::float8 - p.list_price::float8)::text AS difference
-          FROM public.order_items oi
-          JOIN public.products p ON p.org_id = oi.org_id AND p.product_id = oi.product_id
-          WHERE p.org_id = $1
-          LIMIT $2;
-        `, [orgId, validatedLimit]);
-        results.price_paid_vs_list_price = ppvl;
-        break;
-      }
-      default:
-        // Should not happen due to zod validation, but fallback
-        results.error = "Invalid question parameter";
+
+      return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }], structuredContent: results };
     }
+  );
 
-    return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }], structuredContent: results };
-  });
+  // Tool: compare_designs â€” compare the same question against flat and normalized designs
+  server.tool(
+    "compare_designs",
+    "Compare a business question against flat (staging.flat_sales) and normalized (public) designs, scoped to the session's org_id. Enums: customer_cities, total_revenue, product_name_variants. Returns differences between designs. Note: orgId is NOT accepted from tool input â€” it comes from the signed-in session.",
+    {
+      question: z.enum(["customer_cities", "total_revenue", "product_name_variants"])
+    },
+    { readOnlyHint: true, openWorldHint: false },
+    async ({ question }) => {
+      const results: Record<string, any> = {};
 
-  // Tool: compare_designs — compare the same question against flat and normalized designs
-  server.tool("compare_designs", "Compare a business question against flat (staging.flat_sales) and normalized (public) designs, scoped to the session's org_id. Enums: customer_cities, total_revenue, product_name_variants. Returns differences between designs. Note: orgId is NOT accepted from tool input — it comes from the signed-in session.", { readOnlyHint: true, openWorldHint: false }, async ({ question }: { question: string }) => {
-    const results: Record<string, any> = {};
+      switch (question) {
+        case "customer_cities":
+          results.customer_cities = await queries.compareCustomerCities(sql, orgId);
+          break;
+        case "total_revenue":
+          results.total_revenue = await queries.compareTotalRevenue(sql, orgId);
+          break;
+        case "product_name_variants":
+          results.product_name_variants = await queries.compareProductNameVariants(sql, orgId);
+          break;
+        default:
+          results.error = "Invalid question parameter";
+      }
 
-    switch (question) {
-      case "customer_cities": {
-        // Show cities per customer in flat design vs normalized design
-        const flat = await sql.query(`
-          SELECT customer_email::text, STRING_AGG(DISTINCT customer_city::text, ', ')::text AS cities
-          FROM staging.flat_sales
-          WHERE org_id = $1
-          GROUP BY customer_email
-        `, [orgId]);
-        const normalized = await sql.query(`
-          SELECT email::text, city::text AS city
-          FROM public.customers
-          WHERE org_id = $1
-        `, [orgId]);
-        results.customer_cities = { flat, normalized };
-        break;
-      }
-      case "total_revenue": {
-        // Compare revenue from flat design vs normalized design
-        const flatRev = await sql.query(`
-          SELECT SUM(unit_price::float8 * quantity::float8)::text AS flat_revenue
-          FROM staging.flat_sales
-          WHERE org_id = $1
-        `, [orgId]);
-        const normRev = await sql.query(`
-          SELECT SUM(unit_price * quantity)::text AS normalized_revenue
-          FROM public.order_items
-          WHERE org_id = $1
-        `, [orgId]);
-        results.total_revenue = { flat: flatRev, normalized: normRev };
-        break;
-      }
-      case "product_name_variants": {
-        // Show product names that appear multi-value in flat vs single in normalized
-        const flat = await sql.query(`
-          SELECT product_name::text, COUNT(*)::text AS occurrences
-          FROM staging.flat_sales
-          WHERE org_id = $1
-          GROUP BY product_name
-          HAVING COUNT(*) > 1
-        `, [orgId]);
-        const normalized = await sql.query(`
-          SELECT p.name::text AS product_name, COUNT(*)::text AS occurrences
-          FROM public.order_items oi
-          JOIN public.products p ON p.org_id = oi.org_id AND p.product_id = oi.product_id
-          WHERE oi.org_id = $1
-          GROUP BY p.name
-          HAVING COUNT(*) > 1
-        `, [orgId]);
-        results.product_name_variants = { flat, normalized };
-        break;
-      }
-      default:
-        results.error = "Invalid question parameter";
+      return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }], structuredContent: results };
     }
-
-    return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }], structuredContent: results };
-  });
+  );
 
   return server;
 }
@@ -368,7 +216,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 </head>
 <body>
   <h1>Stockroom MCP Server</h1>
-  <p class="status">✅ Server is running</p>
+  <p class="status">âœ… Server is running</p>
   <h2>Endpoints</h2>
   <div class="endpoint">GET /.well-known/oauth-authorization-server</div>
   <div class="endpoint">GET /.well-known/oauth-protected-resource</div>

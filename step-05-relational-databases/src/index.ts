@@ -27,7 +27,7 @@ const corsHeaders = {
 function withCORS(response: Response): Response {
   const newHeaders = new Headers(response.headers);
   for (const [key, value] of Object.entries(corsHeaders)) newHeaders.set(key, value);
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: newHeaders });
+  return Response(response.body, { status: response.status, statusText: response.statusText, headers: newHeaders });
 }
 
 interface Env {
@@ -114,12 +114,12 @@ function createServer(env: Env, auth: AuthContext) {
 
   // --- answer_business_question: 10 fixed parameterized questions scoped to org_id ---
   // Each query uses LIMIT, casts numbers with ::int/::float8, and includes org_id in ON clause.
-  // Optional: limit (integer 1-50, default 10), year (integer 2000-2100, defaults to 2024).
-  server.tool("answer_business_question", "Ask a fixed business question about the data, scoped to the session's org_id. Input: enum of 10 question names, plus optional limit (1-50) and year (2000-2100). Returns numbers as proper numeric types.", { readOnlyHint: true, openWorldHint: false }, async ({ question, limit, year }: { question: string; limit?: number; year?: number }) => {
+  // Optional: limit (integer 1-50, default 50), year (integer 2000-2100, defaults to 2024).
+  server.tool("answer_business_question", "Ask a fixed business question about the data, scoped to the session's org_id. Input: enum of 10 question names, plus optional limit (1-50, default 50) and year (2000-2100). Returns numbers as proper numeric types.", { readOnlyHint: true, openWorldHint: false }, async ({ question, limit, year }: { question: string; limit?: number; year?: number }) => {
     // Validate: question must be one of the 10 enum values
     // Validate: limit is integer 1-50, default 10
     // Validate: year is integer 2000-2100, defaults to 2024
-    const validatedLimit = limit !== undefined ? Math.max(1, Math.min(50, limit)) : 10;
+    const validatedLimit = limit !== undefined ? Math.max(1, Math.min(50, limit)) : 50;
     const validatedYear = year !== undefined ? Math.max(2000, Math.min(2100, year)) : 2024;
 
     const results: Record<string, any> = {};
@@ -339,3 +339,238 @@ function createServer(env: Env, auth: AuthContext) {
 
   return server;
 }
+
+/**
+ * Main request handler
+ */
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const baseURL = `${url.protocol}//${url.host}`;
+
+  // Handle CORS preflight
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
+
+  // Handle custom pages BEFORE OAuth handler
+  // Handle root page - simple status page
+  if (url.pathname === "/") {
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stockroom MCP Server</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 50px auto; padding: 20px; }
+    .status { color: #22c55e; }
+    .endpoint { background: #f3f4f6; padding: 10px; margin: 10px 0; border-radius: 4px; font-family: monospace; }
+    @media (prefers-color-scheme: dark) { .endpoint { background: #374151; } }
+  </style>
+</head>
+<body>
+  <h1>Stockroom MCP Server</h1>
+  <p class="status">✅ Server is running</p>
+  <h2>Endpoints</h2>
+  <div class="endpoint">GET /.well-known/oauth-authorization-server</div>
+  <div class="endpoint">GET /.well-known/oauth-protected-resource</div>
+  <div class="endpoint">GET /jwks</div>
+  <div class="endpoint">POST /mcp (requires auth)</div>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
+  // Handle sign-in page (loginPage)
+  if (request.method === "GET" && url.pathname === "/sign-in") {
+    return new Response(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In - Stockroom MCP</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; }
+    .form-group { margin-bottom: 16px; }
+    label { display: block; margin-bottom: 4px; font-weight: 500; }
+    input { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; box-sizing: border-box; }
+    button { width: 100%; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
+    button:hover { background: #2563eb; }
+  </style>
+</head>
+<body>
+  <h1>Sign In</h1>
+  <form method="POST" action="/sign-in">
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" name="email" required autocomplete="email" />
+    </div>
+    <div class="form-group">
+      <label>Password</label>
+      <input type="password" name="password" required autocomplete="current-password" />
+    </div>
+    <button type="submit">Sign In</button>
+  </form>
+</body>
+</html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" }
+    });
+  }
+
+  // Handle OAuth paths
+  const oauthPaths = [
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-protected-resource",
+    "/oauth2/authorize",
+    "/oauth2/token",
+    "/oauth2/consent",
+    "/oauth2/userinfo",
+    "/oauth2/register",
+    "/oauth2/introspect",
+    "/oauth2/revoke",
+    "/oauth2/jwks",
+    "/jwks",
+    "/error",
+  ];
+
+  // Handle POST /sign-in (email+password)
+  if (request.method === "POST" && url.pathname === "/sign-in") {
+    const authInstance = betterAuth({
+      database: drizzle(env.DB as any, { provider: "sqlite", schema, usePlural: false, camelCase: false, transaction: false } as any) as any,
+      secret: (globalThis as any).process?.env?.BETTER_AUTH_SECRET || "change-this-to-a-secure-random-string",
+      basePath: "/",
+      baseURL: baseURL,
+      emailAndPassword: {
+        enabled: true,
+        requireEmailVerification: false,
+      },
+      plugins: [
+        organizationPlugin({ allowUserToCreateOrganization: async ({ user }: any) => true, creatorRole: "admin", teams: { enabled: false } }),
+      ],
+      disabledPaths: [],
+    });
+
+    const formData = await request.formData();
+    const email = ((formData.get("email") as string) || "").trim();
+    const password = ((formData.get("password") as string) || "").trim();
+
+    if (!email || !password) {
+      return new Response(`Email and password are required.`, { status: 400, headers: { "Content-Type": "text/plain" } });
+    }
+
+    const res = await (authInstance.api as any).signInEmail({
+      body: { email, password },
+      headers: request.headers,
+      asResponse: true,
+    });
+
+    if (!res.ok) {
+      return new Response(`Sign in failed. Please check your email and password.`, { status: 400, headers: { "Content-Type": "text/plain" } });
+    }
+
+    const next = "/mcp";
+    const headers = new Headers({ Location: next });
+    forwardSetCookies(headers, res as Response);
+    return new Response(null, { status: 302, headers });
+  }
+
+  // Route /mcp through MCP server with auth protection
+  if (url.pathname === "/mcp") {
+    const authHeader = request.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) {
+      return new Response(JSON.stringify({ error: "unauthorized", error_description: "Valid bearer token required" }), {
+        status: 401,
+        headers: {
+          "Content-Type": "application/json",
+          ...corsHeaders,
+          "WWW-Authenticate": `Bearer realm="learn-mcp-step-05", resource_metadata="https://localhost:8787/.well-known/oauth-protected-resource/mcp"`,
+        },
+      });
+    }
+
+    const token = authHeader.slice(7);
+    try {
+      // Verify the JWT token using Better Auth's MCP plugin
+      const verified = await requireMcpAuth(
+        betterAuth({
+          database: drizzle(env.DB as any, { provider: "sqlite", schema, usePlural: false, camelCase: false, transaction: false } as any) as any,
+          secret: (globalThis as any).process?.env?.BETTER_AUTH_SECRET || "change-this-to-a-secure-random-string",
+          basePath: "/",
+          baseURL: baseURL,
+          emailAndPassword: { enabled: true, requireEmailVerification: false },
+          plugins: [organizationPlugin({ allowUserToCreateOrganization: async ({ user }: any) => true, creatorRole: "admin", teams: { enabled: false } })],
+          disabledPaths: [],
+        }),
+        async (request: Request, accessTokenClaims: any) => {
+          // accessTokenClaims is the verified JWT payload
+          const userId = accessTokenClaims.sub as string | null;
+
+          // Get orgId and role from fresh membership lookup
+          let orgId: string | null = null;
+          let role: string = "member";
+
+          if (userId) {
+            const db = drizzle(env.DB as any);
+            const existingMember = await db
+              .select({ organizationId: member.organizationId, role: member.role })
+              .from(member)
+              .where(eq(member.userId, userId))
+              .limit(1);
+            const mem = existingMember[0];
+            if (mem) {
+              orgId = mem.organizationId;
+              role = mem.role || "member";
+            }
+          }
+
+          // If no membership, return 403 before createServer
+          if (!orgId) {
+            return withCORS(new Response(JSON.stringify({
+              error: "forbidden",
+              error_description: "User has no company membership",
+            }), {
+              status: 403,
+              headers: {
+                "Content-Type": "application/json",
+                ...corsHeaders,
+                "WWW-Authenticate": `Bearer resource_metadata="https://localhost:8787/.well-known/oauth-protected-resource/mcp"`,
+              },
+            }));
+          }
+
+          // Create MCP server with auth context
+          const server = createServer(env, { userId: userId as string, orgId: orgId as string, role });
+          const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+          await server.connect(transport);
+          return transport.handleRequest(request);
+        }
+      );
+    } catch (error) {
+      console.error("MCP auth error:", error);
+      return new Response(JSON.stringify({ error: "unauthorized", error_description: "Invalid token" }), {
+        status: 401,
+        headers: {
+          "Content-Type": "application/json",
+          ...corsHeaders,
+        },
+      });
+    }
+  }
+
+  return new Response("Not found", { status: 404 });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await handleRequest(request, env);
+    } catch (error) {
+      console.error("Uncaught handler error:", error);
+      return new Response(JSON.stringify({ error: "internal_server_error", message: error instanceof Error ? error.message : String(error) }), {
+        status: 500,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      });
+    }
+  },
+};

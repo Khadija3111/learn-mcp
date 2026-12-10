@@ -9,7 +9,7 @@ dist/
 # Environment files (contains secrets)
 .dev.vars
 *.local
-
+.deploy.vars
 # IDE
 .vscode/
 .idea/

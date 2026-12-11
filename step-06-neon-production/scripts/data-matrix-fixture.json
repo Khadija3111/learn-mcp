@@ -1,0 +1,28 @@
+{
+  "fixture": {
+    "matrix_org_a": {
+      "public.categories": 3,
+      "public.customers": 11,
+      "public.products": 12,
+      "public.orders": 201,
+      "public.order_items": 395,
+      "staging.flat_sales": 391,
+      "markers": {
+        "customer": { "name": "A-ONLY", "email": "a-only@test.com" },
+        "order": { "order_id": "A-ORD-1", "unit_price": 99.99 }
+      }
+    },
+    "matrix_org_b": {
+      "public.categories": 3,
+      "public.customers": 11,
+      "public.products": 12,
+      "public.orders": 201,
+      "public.order_items": 395,
+      "staging.flat_sales": 391,
+      "markers": {
+        "customer": { "name": "B-ONLY", "email": "b-only@test.com" },
+        "order": { "order_id": "B-ORD-1", "unit_price": 88.88 }
+      }
+    }
+  }
+}

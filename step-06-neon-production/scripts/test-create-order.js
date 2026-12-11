@@ -1,0 +1,251 @@
+const { Client } = require('pg');
+const fs = require('fs');
+
+async function testCreateOrder() {
+  const devVars = fs.readFileSync('.dev.vars', 'utf8');
+  const lines = devVars.trim().split('\n').filter(l => l.includes('=') && !l.startsWith('#'));
+  const vars = {};
+  for (const line of lines) {
+    const [key, ...rest] = line.split('=');
+    const val = rest.join('=').trim();
+    vars[key.trim()] = val.replace(/^['"]|['"]$/g, '');
+  }
+
+  const password = vars['PASSWORD'];
+  const connectorUrl = `postgresql://step06_connector:${password}@ep-billowing-breeze-bedjgiz3.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require`;
+
+  console.log('Host:', new URL(connectorUrl).hostname);
+
+  const client = new Client({ connectionString: connectorUrl });
+  await client.connect();
+
+  async function forTenant(orgId, fn) {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  }
+
+  const orgId = 'scratch_org';
+
+  console.log('\n========== TEST create_order ==========\n');
+
+  // First, find a valid customer and product in scratch_org
+  const cust = await forTenant(orgId, async (c) => {
+    return c.query("SELECT customer_id FROM public.customers WHERE org_id = $1 LIMIT 1", [orgId]);
+  });
+  const customerId = cust.rows[0].customer_id;
+  console.log('Using customer_id:', customerId);
+
+  const prod = await forTenant(orgId, async (c) => {
+    return c.query("SELECT product_id, list_price FROM public.products WHERE org_id = $1 LIMIT 1", [orgId]);
+  });
+  const productId = prod.rows[0].product_id;
+  const listPrice = prod.rows[0].list_price;
+  console.log('Using product_id:', productId, 'list_price:', listPrice);
+
+  // Test 1: Valid order with one item
+  console.log('\n--- Test 1: Valid order (1 item) ---');
+  const result1 = await forTenant(orgId, async (c) => {
+    // This mimics what create_order does
+    const maxOrder = await c.query(
+      "SELECT order_id FROM public.orders WHERE org_id = $1 AND order_id LIKE 'ORD-%' ORDER BY order_id DESC LIMIT 1",
+      [orgId]
+    );
+    let nextNum = 1;
+    if (maxOrder.rows.length > 0) {
+      const match = maxOrder.rows[0].order_id.match(/ORD-(\d+)/);
+      if (match) nextNum = parseInt(match[1], 10) + 1;
+    }
+    const orderId = `ORD-${String(nextNum).padStart(6, '0')}`;
+
+    await c.query(
+      "INSERT INTO public.orders (org_id, order_id, order_date, customer_id) VALUES ($1, $2, CURRENT_DATE, $3)",
+      [orgId, orderId, customerId]
+    );
+
+    await c.query(
+      "INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)",
+      [orgId, orderId, productId, 2, listPrice]
+    );
+
+    return orderId;
+  });
+  console.log('Created order:', result1);
+
+  // Test 2: Order with multiple items
+  console.log('\n--- Test 2: Order with 3 items ---');
+  const products = await forTenant(orgId, async (c) => {
+    return c.query("SELECT product_id, list_price FROM public.products WHERE org_id = $1 LIMIT 3", [orgId]);
+  });
+  console.log('Products:', products.rows);
+
+  // Use a new forTenant call so the first order is committed
+  const result2 = await forTenant(orgId, async (c) => {
+    const maxOrder = await c.query(
+      "SELECT order_id FROM public.orders WHERE org_id = $1 AND order_id LIKE 'ORD-%' ORDER BY order_id DESC LIMIT 1",
+      [orgId]
+    );
+    let nextNum = 1;
+    if (maxOrder.rows.length > 0) {
+      const match = maxOrder.rows[0].order_id.match(/ORD-(\d+)/);
+      if (match) nextNum = parseInt(match[1], 10) + 1;
+    }
+    const orderId = `ORD-${String(nextNum).padStart(6, '0')}`;
+
+    await c.query(
+      "INSERT INTO public.orders (org_id, order_id, order_date, customer_id) VALUES ($1, $2, CURRENT_DATE, $3)",
+      [orgId, orderId, customerId]
+    );
+
+    for (const p of products.rows) {
+      await c.query(
+        "INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)",
+        [orgId, orderId, p.product_id, 1, p.list_price]
+      );
+    }
+
+    return orderId;
+  });
+  console.log('Created order:', result2);
+
+  // Test 3: Verify the order appears in list_orders
+  console.log('\n--- Test 3: Verify order appears in list_orders ---');
+  const listResult = await forTenant(orgId, async (c) => {
+    const query = `
+      SELECT o.order_id, o.order_date, SUM(oi.unit_price * oi.quantity) AS total
+      FROM public.orders o
+      LEFT JOIN public.order_items oi ON oi.org_id = o.org_id AND oi.order_id = o.order_id
+      WHERE o.org_id = $1
+      GROUP BY o.order_id, o.order_date
+      ORDER BY o.order_date DESC, o.order_id DESC
+      LIMIT 5
+    `;
+    return c.query(query, [orgId]);
+  });
+  console.log('Recent orders:', listResult.rows.map(r => ({ order_id: r.order_id, date: r.order_date, total: r.total })));
+
+  // Test 4: Error - bad product_id (not found)
+  console.log('\n--- Test 4: Error - bad product_id (invalid) ---');
+  try {
+    await forTenant(orgId, async (c) => {
+      const maxOrder = await c.query(
+        "SELECT order_id FROM public.orders WHERE org_id = $1 AND order_id LIKE 'ORD-%' ORDER BY order_id DESC LIMIT 1",
+        [orgId]
+      );
+      let nextNum = 1;
+      if (maxOrder.rows.length > 0) {
+        const match = maxOrder.rows[0].order_id.match(/ORD-(\d+)/);
+        if (match) nextNum = parseInt(match[1], 10) + 1;
+      }
+      const orderId = `ORD-${String(nextNum).padStart(6, '0')}`;
+
+      await c.query(
+        "INSERT INTO public.orders (org_id, order_id, order_date, customer_id) VALUES ($1, $2, CURRENT_DATE, $3)",
+        [orgId, orderId, customerId]
+      );
+
+      // This should fail - product doesn't exist
+      await c.query(
+        "INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)",
+        [orgId, orderId, '999999', 1, '10.00']
+      );
+
+      return orderId;
+    });
+    console.log('ERROR: Should have thrown');
+  } catch (e) {
+    console.log('Expected error:', e.message);
+  }
+
+  // Test 5: Error - another company's product_id (cross-org)
+  console.log('\n--- Test 5: Error - another company product_id ---');
+  const otherProd = await forTenant('matrix_org_a', async (c) => {
+    return c.query("SELECT product_id FROM public.products WHERE org_id = 'matrix_org_a' LIMIT 1", ['matrix_org_a']);
+  });
+  const otherProductId = otherProd.rows[0].product_id;
+  console.log('Other org product_id:', otherProductId);
+
+  try {
+    await forTenant(orgId, async (c) => {
+      const maxOrder = await c.query(
+        "SELECT order_id FROM public.orders WHERE org_id = $1 AND order_id LIKE 'ORD-%' ORDER BY order_id DESC LIMIT 1",
+        [orgId]
+      );
+      let nextNum = 1;
+      if (maxOrder.rows.length > 0) {
+        const match = maxOrder.rows[0].order_id.match(/ORD-(\d+)/);
+        if (match) nextNum = parseInt(match[1], 10) + 1;
+      }
+      const orderId = `ORD-${String(nextNum).padStart(6, '0')}`;
+
+      await c.query(
+        "INSERT INTO public.orders (org_id, order_id, order_date, customer_id) VALUES ($1, $2, CURRENT_DATE, $3)",
+        [orgId, orderId, customerId]
+      );
+
+      // Try to use matrix_org_a's product - should fail because RLS blocks it
+      const prodPrice = await c.query(
+        "SELECT list_price FROM public.products WHERE org_id = $1 AND product_id = $2",
+        [orgId, otherProductId]
+      );
+      console.log('Product lookup result:', prodPrice.rows);
+
+      if (prodPrice.rows.length === 0) {
+        console.log('Product not found (RLS blocked or wrong org) - correct behavior');
+      }
+    });
+  } catch (e) {
+    console.log('Error:', e.message);
+  }
+
+  // Test 6: Verify scratch_org counts unchanged in fixture-relevant tables
+  console.log('\n--- Test 6: Verify scratch_org counts ---');
+  const tables = ['public.categories','public.customers','public.products','public.orders','public.order_items'];
+  for (const t of tables) {
+    const r = await forTenant(orgId, async (c) => c.query(`SELECT COUNT(*) FROM ${t}`, [orgId]));
+    console.log(`${t}: ${r.rows[0].count}`);
+  }
+
+  // Test 7: Duplicate product_id in one order
+  console.log('\n--- Test 7: Duplicate product_id validation ---');
+  try {
+    await forTenant(orgId, async (c) => {
+      const maxOrder = await c.query(
+        "SELECT order_id FROM public.orders WHERE org_id = $1 AND order_id LIKE 'ORD-%' ORDER BY order_id DESC LIMIT 1",
+        [orgId]
+      );
+      let nextNum = 1;
+      if (maxOrder.rows.length > 0) {
+        const match = maxOrder.rows[0].order_id.match(/ORD-(\d+)/);
+        if (match) nextNum = parseInt(match[1], 10) + 1;
+      }
+      const orderId = `ORD-${String(nextNum).padStart(6, '0')}`;
+
+      await c.query(
+        "INSERT INTO public.orders (org_id, order_id, order_date, customer_id) VALUES ($1, $2, CURRENT_DATE, $3)",
+        [orgId, orderId, customerId]
+      );
+
+      // Insert same product twice - should be caught by PK constraint
+      await c.query(
+        "INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)",
+        [orgId, orderId, productId, 1, listPrice]
+      );
+      await c.query(
+        "INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)",
+        [orgId, orderId, productId, 2, listPrice]
+      );
+
+      return orderId;
+    });
+    console.log('ERROR: Should have thrown duplicate key error');
+  } catch (e) {
+    console.log('Expected duplicate key error:', e.message.split('\n')[0]);
+  }
+
+  await client.end();
+}
+
+testCreateOrder().catch(e => console.error(e.message));

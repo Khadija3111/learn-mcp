@@ -1,6 +1,6 @@
 # /mcp URL
 
-The live MCP endpoint for this step is: `https://learn-mcp-step-06.trycloudflare.com/mcp`
+The live MCP endpoint for this step is: `https://learn-mcp-step-06.colearnmcp2026.workers.dev/mcp`
 
 # create_order MAX+1 limit
 

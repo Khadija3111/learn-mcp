@@ -1,27 +1,121 @@
 {
   "fixture": {
     "matrix_org_a": {
-      "public.categories": 3,
+      "public.categories": 4,
       "public.customers": 11,
-      "public.products": 12,
-      "public.orders": 201,
+      "public.products": 13,
+      "public.orders": 202,
       "public.order_items": 395,
-      "staging.flat_sales": 391,
+      "staging.flat_sales": 392,
+      "staging.orders_1nf": 201,
+      "staging.orders_2nf": 202,
+      "staging.order_items_1nf": 395,
+      "staging.order_items_2nf": 395,
+      "staging.products_2nf": 13,
       "markers": {
-        "customer": { "name": "A-ONLY", "email": "a-only@test.com" },
-        "order": { "order_id": "A-ORD-1", "unit_price": 99.99 }
+        "categories": {
+          "column": "name",
+          "name": "MARKER_A_categories"
+        },
+        "customers": {
+          "column": "name",
+          "name": "MARKER_A_customers"
+        },
+        "products": {
+          "column": "name",
+          "name": "MARKER_A_products"
+        },
+        "orders": {
+          "column": "order_id",
+          "name": "MARKER_A_orders"
+        },
+        "order_items": {
+          "column": "order_id",
+          "name": "MARKER_A_order_items"
+        },
+        "flat_sales": {
+          "column": "order_id",
+          "name": "MARKER_A_flat_sales"
+        },
+        "orders_1nf": {
+          "column": "order_id",
+          "name": "MARKER_A_orders_1nf"
+        },
+        "orders_2nf": {
+          "column": "order_id",
+          "name": "MARKER_A_orders_2nf"
+        },
+        "order_items_1nf": {
+          "column": "order_id",
+          "name": "MARKER_A_order_items_1nf"
+        },
+        "order_items_2nf": {
+          "column": "order_id",
+          "name": "MARKER_A_order_items_2nf"
+        },
+        "products_2nf": {
+          "column": "product_name",
+          "name": "MARKER_A_products_2nf"
+        }
       }
     },
     "matrix_org_b": {
       "public.categories": 3,
-      "public.customers": 11,
-      "public.products": 12,
-      "public.orders": 201,
-      "public.order_items": 395,
-      "staging.flat_sales": 391,
+      "public.customers": 7,
+      "public.products": 7,
+      "public.orders": 62,
+      "public.order_items": 62,
+      "staging.flat_sales": 120,
+      "staging.orders_1nf": 61,
+      "staging.orders_2nf": 62,
+      "staging.order_items_1nf": 122,
+      "staging.order_items_2nf": 62,
+      "staging.products_2nf": 7,
       "markers": {
-        "customer": { "name": "B-ONLY", "email": "b-only@test.com" },
-        "order": { "order_id": "B-ORD-1", "unit_price": 88.88 }
+        "categories": {
+          "column": "name",
+          "name": "MARKER_B_categories"
+        },
+        "customers": {
+          "column": "name",
+          "name": "MARKER_B_customers"
+        },
+        "products": {
+          "column": "name",
+          "name": "MARKER_B_products"
+        },
+        "orders": {
+          "column": "order_id",
+          "name": "MARKER_B_orders"
+        },
+        "order_items": {
+          "column": "order_id",
+          "name": "MARKER_B_order_items"
+        },
+        "flat_sales": {
+          "column": "order_id",
+          "name": "MARKER_B_flat_sales"
+        },
+        "orders_1nf": {
+          "column": "order_id",
+          "name": "MARKER_B_orders_1nf"
+        },
+        "orders_2nf": {
+          "column": "order_id",
+          "name": "MARKER_B_orders_2nf"
+        },
+        "order_items_1nf": {
+          "column": "order_id",
+          "name": "MARKER_B_order_items_1nf"
+        },
+        "order_items_2nf": {
+          "column": "order_id",
+          "name": "MARKER_B_order_items_2nf"
+        },
+        "products_2nf": {
+          "column": "product_name",
+          "name": "MARKER_B_products_2nf"
+        }
       }
     }
   }

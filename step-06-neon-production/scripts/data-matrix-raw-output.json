@@ -1,0 +1,43 @@
+{
+  "fixture": "{\r\n  \"fixture\": {\r\n    \"matrix_org_a\": {\r\n      \"public.categories\": 5,\r\n      \"public.customers\": 15,\r\n      \"public.products\": 50,\r\n      \"public.orders\": 200,\r\n      \"public.order_items\": 400,\r\n      \"staging.flat_sales\": 390,\r\n      \"markers\": {\r\n        \"customer\": { \"name\": \"A-ONLY\", \"email\": \"a-only@test.com\" },\r\n        \"order\": { \"order_id\": \"A-ORD-1\", \"unit_price\": 99.99 }\r\n      }\r\n    },\r\n    \"matrix_org_b\": {\r\n      \"public.categories\": 3,\r\n      \"public.customers\": 11,\r\n      \"public.products\": 12,\r\n      \"public.orders\": 100,\r\n      \"public.order_items\": 200,\r\n      \"staging.flat_sales\": 150,\r\n      \"markers\": {\r\n        \"customer\": { \"name\": \"B-ONLY\", \"email\": \"b-only@test.com\" },\r\n        \"order\": { \"order_id\": \"B-ORD-1\", \"unit_price\": 88.88 }\r\n      }\r\n    }\r\n  }\r\n}",
+  "counts_a": {
+    "public.categories": 0,
+    "public.customers": 0,
+    "public.products": 0,
+    "public.orders": 0,
+    "public.order_items": 0,
+    "staging.flat_sales": 0
+  },
+  "counts_b": {
+    "public.categories": 0,
+    "public.customers": 0,
+    "public.products": 0,
+    "public.orders": 0,
+    "public.order_items": 0,
+    "staging.flat_sales": 0
+  },
+  "all_differ": false,
+  "no_leak_results": [
+    {
+      "step": 1,
+      "org": "matrix_org_a",
+      "result": []
+    },
+    {
+      "step": 2,
+      "org": "matrix_org_b",
+      "result": []
+    },
+    {
+      "step": 3,
+      "org": "matrix_org_a",
+      "result": []
+    },
+    {
+      "step": 4,
+      "org": "matrix_org_b",
+      "result": []
+    }
+  ],
+  "exit_code": 1
+}

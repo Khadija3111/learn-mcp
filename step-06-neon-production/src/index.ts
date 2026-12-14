@@ -12,6 +12,9 @@ import { z } from "zod";
 import { schema, member, user, organization as orgTable } from "./auth-schema";
 import * as queries from "./queries";
 import { forTenant } from "./db";
+import { listOrders, ListOrdersParams } from "./list-orders";
+import { createOrder, runCreateOrder, CreateOrderInput } from "./create-order";
+import { getSalesSummary } from "./get-sales-summary";
 
 /**
  * CORS headers for public metadata endpoints
@@ -178,142 +181,31 @@ function createServer(env: Env, auth: AuthContext) {
     cursor: z.string().optional().describe("Opaque cursor from previous page"),
     limit: z.number().int().min(1).max(50).optional().default(20).describe("Page size (1-50, default 20)")
   }, { readOnlyHint: true, openWorldHint: false }, async ({ dateFrom, dateTo, customerId, productId, cursor, limit }) => {
+    const params: ListOrdersParams = { dateFrom, dateTo, customerId, productId, cursor, limit: limit ?? 20 };
     return forTenant(env, orgId, async (client) => {
-      let where = "WHERE o.org_id = $1";
-      const params: any[] = [orgId];
-      let paramIndex = 2;
-
-      if (dateFrom) {
-        where += ` AND o.order_date >= $${paramIndex++}`;
-        params.push(dateFrom);
-      }
-      if (dateTo) {
-        where += ` AND o.order_date <= $${paramIndex++}`;
-        params.push(dateTo);
-      }
-      if (customerId) {
-        where += ` AND o.customer_id = $${paramIndex++}`;
-        params.push(customerId);
-      }
-      if (productId) {
-        where += ` AND EXISTS (
-          SELECT 1 FROM public.order_items oi
-          WHERE oi.org_id = o.org_id AND oi.order_id = o.order_id AND oi.product_id = $${paramIndex}
-        )`;
-        params.push(productId);
-      }
-
-      // Cursor decode (order_date, order_id)
-      if (cursor) {
-        try {
-          const decoded = JSON.parse(Buffer.from(cursor, 'base64').toString());
-          if (!decoded.order_date || !decoded.order_id) throw new Error('Invalid cursor');
-          // order_date in cursor is YYYY-MM-DD; cast to date for comparison
-          where += ` AND (o.order_date < $${paramIndex}::date OR (o.order_date = $${paramIndex}::date AND o.order_id < $${paramIndex + 1}))`;
-          params.push(decoded.order_date, decoded.order_id);
-          paramIndex += 2;
-        } catch {
-          return { content: [{ type: "text", text: "Invalid cursor: must be base64-encoded JSON with order_date and order_id" }], isError: true };
-        }
-      }
-
-      // Fetch LIMIT + 1 to detect hasMore
-      const fetchLimit = limit + 1;
-      params.push(fetchLimit);
-
-      const query = `
-        SELECT
-          o.order_id,
-          o.order_date,
-          o.customer_id,
-          c.name AS customer_name,
-          c.email AS customer_email,
-          SUM(oi.unit_price * oi.quantity) AS total
-        FROM public.orders o
-        JOIN public.customers c ON c.org_id = o.org_id AND c.customer_id = o.customer_id
-        LEFT JOIN public.order_items oi ON oi.org_id = o.org_id AND oi.order_id = o.order_id
-        ${where}
-        GROUP BY o.order_id, o.order_date, o.customer_id, c.name, c.email
-        ORDER BY o.order_date DESC, o.order_id DESC
-        LIMIT $${paramIndex}
-      `;
-
-      const result = await client.query(query, params);
-      const rows = result.rows;
-      const hasMore = rows.length > limit;
-      if (hasMore) rows.pop();
-
-      let nextCursor: string | undefined;
-      if (hasMore && rows.length > 0) {
-        const last = rows[rows.length - 1];
-        // order_date is DATE type; store as YYYY-MM-DD for cursor comparison
-        const orderDate = last.order_date instanceof Date ? last.order_date.toISOString().split('T')[0] : String(last.order_date).split('T')[0];
-        nextCursor = Buffer.from(JSON.stringify({ order_date: orderDate, order_id: last.order_id })).toString('base64');
-      }
-
+      const result = await listOrders(client, orgId, params);
       return {
-        content: [{ type: "text", text: JSON.stringify({ data: rows, hasMore, nextCursor }, null, 2) }],
-        structuredContent: { data: rows, hasMore, nextCursor }
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        structuredContent: result
       };
     });
   });
 
   // --- get_sales_summary: totals by month, product, or customer ---
-  server.tool("get_sales_summary", "Get sales totals grouped by month, product, or customer. Optional date range and top-N limit.", {
+  server.tool("get_sales_summary", "Get sales totals grouped by month (newest first, limit = latest N months), product, or customer (highest total first). Optional date range and top-N limit.", {
     groupBy: z.enum(["month", "product", "customer"]).describe("Group by month, product, or customer"),
     dateFrom: z.string().optional().describe("Start date YYYY-MM-DD"),
     dateTo: z.string().optional().describe("End date YYYY-MM-DD"),
     limit: z.number().int().min(1).max(100).optional().default(20).describe("Top N results (1-100, default 20)")
   }, { readOnlyHint: true, openWorldHint: false }, async ({ groupBy, dateFrom, dateTo, limit }) => {
     return forTenant(env, orgId, async (client) => {
-      let query: string;
-      const params: any[] = [orgId];
-      let paramIndex = 2;
-
-      let where = "WHERE o.org_id = $1";
-      if (dateFrom) { where += ` AND o.order_date >= $${paramIndex++}`; params.push(dateFrom); }
-      if (dateTo) { where += ` AND o.order_date <= $${paramIndex++}`; params.push(dateTo); }
-
-      if (groupBy === "month") {
-        query = `
-          SELECT TO_CHAR(o.order_date, 'YYYY-MM') AS month,
-            ROUND(SUM(oi.unit_price * oi.quantity)::numeric, 2)::text AS total
-          FROM public.orders o
-          JOIN public.order_items oi ON oi.org_id = o.org_id AND oi.order_id = o.order_id
-          ${where}
-          GROUP BY TO_CHAR(o.order_date, 'YYYY-MM')
-          ORDER BY month DESC
-          LIMIT $${paramIndex}
-        `;
-      } else if (groupBy === "product") {
-        query = `
-          SELECT p.name AS product, ROUND(SUM(oi.unit_price * oi.quantity)::numeric, 2)::text AS total
-          FROM public.order_items oi
-          JOIN public.products p ON p.org_id = oi.org_id AND p.product_id = oi.product_id
-          JOIN public.orders o ON o.org_id = oi.org_id AND o.order_id = oi.order_id
-          ${where}
-          GROUP BY p.name
-          ORDER BY total DESC
-          LIMIT $${paramIndex}
-        `;
-      } else { // customer
-        query = `
-          SELECT c.name AS customer, c.email, ROUND(SUM(oi.unit_price * oi.quantity)::numeric, 2)::text AS total
-          FROM public.order_items oi
-          JOIN public.orders o ON o.org_id = oi.org_id AND o.order_id = oi.order_id
-          JOIN public.customers c ON c.org_id = o.org_id AND c.customer_id = o.customer_id
-          ${where}
-          GROUP BY c.name, c.email
-          ORDER BY total DESC
-          LIMIT $${paramIndex}
-        `;
+      const result = await getSalesSummary(client, orgId, groupBy, dateFrom, dateTo, limit);
+      if (result.error) {
+        return { content: [{ type: "text", text: result.error }], isError: true };
       }
-
-      params.push(limit);
-      const result = await client.query(query, params);
       return {
-        content: [{ type: "text", text: JSON.stringify({ groupBy, data: result.rows }, null, 2) }],
-        structuredContent: { groupBy, data: result.rows }
+        content: [{ type: "text", text: JSON.stringify({ groupBy, data: result.data }, null, 2) }],
+        structuredContent: { groupBy, data: result.data }
       };
     });
   });
@@ -326,66 +218,8 @@ function createServer(env: Env, auth: AuthContext) {
       quantity: z.number().int().min(1).max(1000)
     })).min(1).max(20).describe("1-20 line items")
   }, { readOnlyHint: false, destructiveHint: false, idempotentHint: false }, async ({ customerId, items }) => {
-    // Check for duplicate productIds in the request
-    const productIds = items.map(i => i.productId);
-    const uniqueProductIds = new Set(productIds);
-    if (productIds.length !== uniqueProductIds.size) {
-      return { content: [{ type: "text", text: "Duplicate product_id in items" }], isError: true };
-    }
-
-    return forTenant(env, orgId, async (client) => {
-      // 1. Verify customer belongs to this org
-      const cust = await client.query(
-        "SELECT customer_id FROM public.customers WHERE org_id = $1 AND customer_id = $2",
-        [orgId, customerId]
-      );
-      if (cust.rows.length === 0) {
-        return { content: [{ type: "text", text: "Customer not found" }], isError: true };
-      }
-
-      // 2. Verify all products exist and belong to this org, collect prices
-      const productPrices: Map<string, string> = new Map();
-      for (const item of items) {
-        const prod = await client.query(
-          "SELECT product_id, list_price FROM public.products WHERE org_id = $1 AND product_id = $2",
-          [orgId, item.productId]
-        );
-        if (prod.rows.length === 0) {
-          return { content: [{ type: "text", text: "Product not found" }], isError: true };
-        }
-        productPrices.set(item.productId, prod.rows[0].list_price);
-      }
-
-      // 3. Generate collision-safe order_id matching existing format (ORD-XXXXXX)
-      // Find max numeric suffix
-      const maxOrder = await client.query(
-        "SELECT order_id FROM public.orders WHERE org_id = $1 AND order_id LIKE 'ORD-%' ORDER BY order_id DESC LIMIT 1",
-        [orgId]
-      );
-      let nextNum = 1;
-      if (maxOrder.rows.length > 0) {
-        const match = maxOrder.rows[0].order_id.match(/ORD-(\d+)/);
-        if (match) nextNum = parseInt(match[1], 10) + 1;
-      }
-      const orderId = `ORD-${String(nextNum).padStart(5, '0')}`;
-
-      // 4. Insert order
-      await client.query(
-        "INSERT INTO public.orders (org_id, order_id, order_date, customer_id) VALUES ($1, $2, CURRENT_DATE, $3)",
-        [orgId, orderId, customerId]
-      );
-
-      // 5. Insert order_items with copied unit_price
-      for (const item of items) {
-        const unitPrice = productPrices.get(item.productId)!;
-        await client.query(
-          "INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4, $5)",
-          [orgId, orderId, item.productId, item.quantity, unitPrice]
-        );
-      }
-
-      return { content: [{ type: "text", text: `Order ${orderId} created with ${items.length} item(s)` }], structuredContent: { orderId, itemCount: items.length } };
-    });
+    const input: CreateOrderInput = { customerId, items };
+    return runCreateOrder(env, orgId, input);
   });
 
   return server;
@@ -1040,7 +874,12 @@ export default {
     try {
       return await handleRequest(request, env);
     } catch (error) {
-      console.error("Uncaught handler error:", error);
+      const pgErr = error as { code?: string } | Error;
+      if (pgErr && typeof pgErr === 'object' && 'code' in pgErr) {
+        console.error('Uncaught handler error: pg error', pgErr.code);
+      } else {
+        console.error('Uncaught handler error');
+      }
       return new Response(JSON.stringify({ error: "internal_server_error", message: error instanceof Error ? error.message : String(error) }), {
         status: 500,
         headers: { "Content-Type": "application/json", ...corsHeaders },

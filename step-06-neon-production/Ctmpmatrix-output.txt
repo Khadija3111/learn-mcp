@@ -1,0 +1,119 @@
+=== Phase 6: Final Clean Matrix Run ===
+
+========== matrix_org_a (inside forTenant) ==========
+(node:10708) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  public.categories: 4
+  public.customers: 11
+  public.products: 13
+  public.orders: 202
+  public.order_items: 395
+  staging.flat_sales: 392
+  staging.orders_1nf: 201
+  staging.orders_2nf: 202
+  staging.order_items_1nf: 395
+  staging.order_items_2nf: 395
+  staging.products_2nf: 13
+  marker name A (MARKER_A_categories): 1
+  marker name B (MARKER_B_categories): 0
+  marker name A (MARKER_A_customers): 1
+  marker name B (MARKER_B_customers): 0
+  marker name A (MARKER_A_products): 1
+  marker name B (MARKER_B_products): 0
+  marker order_id A (MARKER_A_orders): 1
+  marker order_id B (MARKER_B_orders): 0
+  marker order_id A (MARKER_A_order_items): 1
+  marker order_id B (MARKER_B_order_items): 0
+  marker order_id A (MARKER_A_flat_sales): 1
+  marker order_id B (MARKER_B_flat_sales): 0
+  marker order_id A (MARKER_A_orders_1nf): 1
+  marker order_id B (MARKER_B_orders_1nf): 0
+  marker order_id A (MARKER_A_orders_2nf): 1
+  marker order_id B (MARKER_B_orders_2nf): 0
+  marker order_id A (MARKER_A_order_items_1nf): 1
+  marker order_id B (MARKER_B_order_items_1nf): 0
+  marker order_id A (MARKER_A_order_items_2nf): 1
+  marker order_id B (MARKER_B_order_items_2nf): 0
+  marker product_name A (MARKER_A_products_2nf): 1
+  marker product_name B (MARKER_B_products_2nf): 0
+========== matrix_org_b (inside forTenant) ==========
+  public.categories: 3
+  public.customers: 7
+  public.products: 7
+  public.orders: 62
+  public.order_items: 62
+  staging.flat_sales: 120
+  staging.orders_1nf: 61
+  staging.orders_2nf: 62
+  staging.order_items_1nf: 122
+  staging.order_items_2nf: 62
+  staging.products_2nf: 7
+  marker name A (MARKER_A_categories): 0
+  marker name B (MARKER_B_categories): 1
+  marker name A (MARKER_A_customers): 0
+  marker name B (MARKER_B_customers): 1
+  marker name A (MARKER_A_products): 0
+  marker name B (MARKER_B_products): 1
+  marker order_id A (MARKER_A_orders): 0
+  marker order_id B (MARKER_B_orders): 1
+  marker order_id A (MARKER_A_order_items): 0
+  marker order_id B (MARKER_B_order_items): 1
+  marker order_id A (MARKER_A_flat_sales): 0
+  marker order_id B (MARKER_B_flat_sales): 1
+  marker order_id A (MARKER_A_orders_1nf): 0
+  marker order_id B (MARKER_B_orders_1nf): 1
+  marker order_id A (MARKER_A_orders_2nf): 0
+  marker order_id B (MARKER_B_orders_2nf): 1
+  marker order_id A (MARKER_A_order_items_1nf): 0
+  marker order_id B (MARKER_B_order_items_1nf): 1
+  marker order_id A (MARKER_A_order_items_2nf): 0
+  marker order_id B (MARKER_B_order_items_2nf): 1
+  marker product_name A (MARKER_A_products_2nf): 0
+  marker product_name B (MARKER_B_products_2nf): 1
+========== demo (inside forTenant) ==========
+  public.categories: 3
+  public.customers: 10
+  public.products: 12
+  public.orders: 200
+  public.order_items: 394
+  staging.flat_sales: 391
+  staging.orders_1nf: 200
+  staging.orders_2nf: 200
+  staging.order_items_1nf: 394
+  staging.order_items_2nf: 394
+  staging.products_2nf: 12
+  marker name A (MARKER_A_categories): 0
+  marker name B (MARKER_B_categories): 0
+  marker name A (MARKER_A_customers): 0
+  marker name B (MARKER_B_customers): 0
+  marker name A (MARKER_A_products): 0
+  marker name B (MARKER_B_products): 0
+  marker order_id A (MARKER_A_orders): 0
+  marker order_id B (MARKER_B_orders): 0
+  marker order_id A (MARKER_A_order_items): 0
+  marker order_id B (MARKER_B_order_items): 0
+  marker order_id A (MARKER_A_flat_sales): 0
+  marker order_id B (MARKER_B_flat_sales): 0
+  marker order_id A (MARKER_A_orders_1nf): 0
+  marker order_id B (MARKER_B_orders_1nf): 0
+  marker order_id A (MARKER_A_orders_2nf): 0
+  marker order_id B (MARKER_B_orders_2nf): 0
+  marker order_id A (MARKER_A_order_items_1nf): 0
+  marker order_id B (MARKER_B_order_items_1nf): 0
+  marker order_id A (MARKER_A_order_items_2nf): 0
+  marker order_id B (MARKER_B_order_items_2nf): 0
+  marker product_name A (MARKER_A_products_2nf): 0
+  marker product_name B (MARKER_B_products_2nf): 0
+
+==========================================
+Part 2: No tenant set (plain connector client)
+==========================================
+
+Counts with no set_config (should all be 0):

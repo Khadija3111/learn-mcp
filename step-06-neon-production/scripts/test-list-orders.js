@@ -52,7 +52,9 @@ async function testListOrders() {
     let nextCursor;
     if (hasMore && rows.length > 0) {
       const last = rows[rows.length - 1];
-      nextCursor = Buffer.from(JSON.stringify({ order_date: last.order_date, order_id: last.order_id })).toString('base64');
+      // order_date is DATE type; store as YYYY-MM-DD for cursor comparison
+      const orderDate = last.order_date instanceof Date ? last.order_date.toISOString().split('T')[0] : String(last.order_date).split('T')[0];
+      nextCursor = Buffer.from(JSON.stringify({ order_date: orderDate, order_id: last.order_id })).toString('base64');
     }
     return { rows, hasMore, nextCursor };
   });
@@ -167,11 +169,12 @@ async function testListOrders() {
   console.log('Rows returned:', result.length);
   if (result.length > 0) console.log('First:', result[0].order_id, result[0].order_date);
 
-  // Test 6: Verify pagination covers all 200 orders without gaps/duplicates (using full query with joins)
+  // Test 6: Verify pagination covers all 200 orders without gaps/duplicates (using fixed query with subquery totals)
   console.log('\n--- Test 6: Full pagination check (count all pages, full query) ---');
   let allOrderIds = new Set();
   let cursor = null;
   let pageNum = 0;
+  const LIMIT = 20;
   while (true) {
     pageNum++;
     const r = await forTenant(orgId, async (c) => {
@@ -181,33 +184,39 @@ async function testListOrders() {
 
       if (cursor) {
         const decoded = JSON.parse(Buffer.from(cursor, 'base64').toString());
-        where += ` AND (o.order_date < $${paramIndex} OR (o.order_date = $${paramIndex} AND o.order_id < $${paramIndex + 1}))`;
+        // Compare (order_date, order_id) tuples directly - no timezone casting
+        // Cursor points to the LAST row we returned, so use < for strictly after
+        where += ` AND (o.order_date, o.order_id) < ($${paramIndex}::date, $${paramIndex + 1})`;
         params.push(decoded.order_date, decoded.order_id);
         paramIndex += 2;
       }
 
-      params.push(21);
+      const fetchLimit = LIMIT + 1;
+      params.push(fetchLimit);
       const query = `
-        SELECT o.order_id
+        SELECT o.order_id, o.order_date
         FROM public.orders o
         JOIN public.customers c ON c.org_id = o.org_id AND c.customer_id = o.customer_id
-        LEFT JOIN public.order_items oi ON oi.org_id = o.org_id AND oi.order_id = o.order_id
+        LEFT JOIN (
+          SELECT org_id, order_id, SUM(unit_price * quantity) AS total
+          FROM public.order_items
+          GROUP BY org_id, order_id
+        ) oi_totals ON oi_totals.org_id = o.org_id AND oi_totals.order_id = o.order_id
         ${where}
-        GROUP BY o.order_id, o.order_date, o.customer_id, c.name, c.email
         ORDER BY o.order_date DESC, o.order_id DESC
         LIMIT $${paramIndex}
       `;
       const result = await c.query(query, params);
       const rows = result.rows;
-      const hasMore = rows.length > 20;
-      if (hasMore) rows.pop();
+      const hasMore = rows.length > LIMIT;
+      // Cursor points to the (LIMIT+1)th row (index LIMIT), which becomes first row of next page
       let nextCursor;
       if (hasMore && rows.length > 0) {
-        const last = rows[rows.length - 1];
-        // order_date is DATE type; store as YYYY-MM-DD for cursor comparison
-        const orderDate = last.order_date instanceof Date ? last.order_date.toISOString().split('T')[0] : String(last.order_date).split('T')[0];
-        nextCursor = Buffer.from(JSON.stringify({ order_date: orderDate, order_id: last.order_id })).toString('base64');
+        const cursorRow = rows[LIMIT]; // The (limit+1)th row we fetched
+        const orderDate = cursorRow.order_date instanceof Date ? cursorRow.order_date.toISOString().split('T')[0] : String(cursorRow.order_date).split('T')[0];
+        nextCursor = Buffer.from(JSON.stringify({ order_date: orderDate, order_id: cursorRow.order_id })).toString('base64');
       }
+      if (hasMore) rows.pop(); // Remove the extra row
       return { rows: rows.map(r => r.order_id), hasMore, nextCursor };
     });
     console.log(`  Page ${pageNum}: ${r.rows.length} orders`);

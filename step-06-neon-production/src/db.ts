@@ -14,7 +14,7 @@ export async function forTenant(env: Env, orgId: string, fn: (client: Client) =>
 
   // Handle connection errors
   client.on('error', (err) => {
-    console.error('pg client error:', err.message);
+    console.error('pg client error');
   });
 
   await client.connect();
@@ -29,7 +29,7 @@ export async function forTenant(env: Env, orgId: string, fn: (client: Client) =>
     try {
       await client.query('ROLLBACK');
     } catch (rbErr) {
-      console.error('ROLLBACK failed:', rbErr instanceof Error ? rbErr.message : String(rbErr));
+      console.error('ROLLBACK failed');
     }
     throw err;
   } finally {

@@ -1,0 +1,38 @@
+# Secrets and local config
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+*.env
+*.env.*
+.env-embed
+# Build output
+dist/
+.wrangler/
+test-*.mjs
+test-real-embeddings.mjs
+# Dependencies
+node_modules/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test coverage
+coverage/
+
+# Generated types
+worker-configuration.d.ts

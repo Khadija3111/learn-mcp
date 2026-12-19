@@ -1,0 +1,53 @@
+# Example environment variables for local development
+# Copy this file to .dev.vars and fill in your values
+# DO NOT commit .dev.vars to version control
+
+# Better Auth secret (generate with: openssl rand -base64 32)
+BETTER_AUTH_SECRET=your-better-auth-secret-here
+
+# Base URL for OAuth callbacks (use http://localhost:8787 for local dev)
+# Update to your deployed Worker URL for production
+BASE_URL=http://localhost:8787
+
+# Neon database URL (direct connection, owner role) — for migration scripts only
+# Get from Neon console: direct connection string on step-08 branch (shared DB)
+DATABASE_URL=postgresql://owner:password@ep-xxx.neon.tech/step-08?sslmode=require
+
+# Neon direct connection URL (owner role) — for migration scripts only
+MIGRATE_DATABASE_URL=postgresql://owner:password@ep-xxx.neon.tech/step-08?sslmode=require
+
+# D1 database ID for step-07 — fill in after creating the D1 database
+# Get from: npx wrangler d1 create learn-mcp-step-07
+D1_DATABASE_ID=your-d1-database-id-here
+
+# Step 6 connection strings (for reference/migration)
+STEP_6_DATABASE_URL_ENTERPRISE=postgresql://connector:password@ep-xxx.neon.tech/neondb?sslmode=require
+STEP_6_DATABASE_URL=postgresql://owner:password@ep-xxx.neon.tech/neondb?sslmode=require
+
+# Connector role password (set after creating role via: ALTER ROLE step06_connector WITH PASSWORD '...')
+# Used for isolation tests only
+STEP06_CONNECTOR_PASSWORD=your-connector-password-here
+
+# Neon database URL (connector role) — for isolation tests
+# Connects as step06_connector which has NO BYPASSRLS
+TEST_DATABASE_URL_CONNECTOR=postgresql://step06_connector:your-connector-password@ep-xxx.neon.tech/step-07?sslmode=require
+
+# Neon enterprise database URL (connector role) — for isolation tests
+TEST_DATABASE_URL_ENTERPRISE_CONNECTOR=postgresql://step06_connector:your-connector-password@ep-yyy.neon.tech/step-07-enterprise?sslmode=require
+
+# Local Hyperdrive connection strings (for wrangler dev)
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://owner:password@ep-xxx.neon.tech/step-07?sslmode=require
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE=postgresql://connector:password@ep-yyy.neon.tech/step-07-enterprise?sslmode=require
+
+# Step 7 Enterprise database (dedicated Neon DB for enterprise tier)
+STEP_7_DATABASE_URL_ENTERPRISE=postgresql://owner:password@ep-yyy.neon.tech/step-07-enterprise?sslmode=require
+
+# Workers AI binding (used by embed.ts and scripts/eval.ts for real bge-m3 calls)
+# AI_ACCOUNT_ID: your Cloudflare account ID
+# AI_API_TOKEN: your Cloudflare API token with Workers AI access
+# These run in Node where env.AI does not exist, so embed.ts calls the REST API directly
+AI_ACCOUNT_ID=your-account-id-here
+AI_API_TOKEN=your-api-token-here
+
+# Deterministic test embedder selected via env var — used by CI eval (no network)
+TEST_EMBEDDING_MODE=deterministic

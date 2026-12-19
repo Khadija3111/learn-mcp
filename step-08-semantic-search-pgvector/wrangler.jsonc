@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-08",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-08",
+      "database_id": "",
+      "migrations_dir": "./drizzle"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "21a9ec15974d49cba9d3a755a12481ed"
+    },
+    {
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      "id": "3c86a8d80bb240cc81061e09f9251eaa"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS",
+      "id": "64ca2a712a2e407c975b914a152e90e6"
+    }
+  ],
+  "vars": {
+    "BASE_URL": "https://learn-mcp-step-08.colearnmcp2026.workers.dev"
+  }
+}

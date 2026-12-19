@@ -1,0 +1,116 @@
+{
+  "retrieval_eval": {
+    "description": "12 retrieval questions for Step 8 semantic search pgvector test embedder. 5 answerable per company + 1 off-topic each. Report found-in-top-3 and abstain correctness.",
+    "threshold": 0.3,
+    "questions": [
+      {
+        "id": "qa_1",
+        "company": "org_a_shared_001",
+        "question": "What discount does Company A offer?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_a_shared_001-1", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_2",
+        "company": "org_a_shared_001",
+        "question": "How many days does Company A allow for returns?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_a_shared_001-2", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_3",
+        "company": "org_a_shared_001",
+        "question": "What is Company A's credit terms?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_a_shared_001-3", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_4",
+        "company": "org_a_shared_001",
+        "question": "What is Company A's minimum order amount?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_a_shared_001-4", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_5",
+        "company": "org_a_shared_001",
+        "question": "What shipping benefit does Company A offer?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_a_shared_001-5", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_6",
+        "company": "org_a_shared_001",
+        "question": "How do I cancel my membership with Company A?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_7",
+        "company": "org_b_enterprise_001",
+        "question": "What discount does Company B offer?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_b_enterprise_001-1", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_8",
+        "company": "org_b_enterprise_001",
+        "question": "How many days does Company B allow for returns?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_b_enterprise_001-2", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_9",
+        "company": "org_b_enterprise_001",
+        "question": "What are Company B's credit terms?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_b_enterprise_001-3", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_10",
+        "company": "org_b_enterprise_001",
+        "question": "What is Company B's minimum order?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_b_enterprise_001-4", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_11",
+        "company": "org_b_enterprise_001",
+        "question": "What shipping benefit does Company B offer?",
+        "expected": { "abstain": false, "doc_id_contains": "policy-org_b_enterprise_001-5", "min_score": 0.3 }
+      },
+      {
+        "id": "qa_12",
+        "company": "org_b_enterprise_001",
+        "question": "What is the meaning of life?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_13",
+        "company": "org_a_shared_001",
+        "question": "Tell me a joke about robots",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_14",
+        "company": "org_a_shared_001",
+        "question": "How do I bake a chocolate cake?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_15",
+        "company": "org_b_enterprise_001",
+        "question": "What is the weather in Tokyo today?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_16",
+        "company": "org_b_enterprise_001",
+        "question": "Who won the World Cup in 2022?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_17",
+        "company": "org_a_shared_001",
+        "question": "Is Company B's discount better than mine?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      },
+      {
+        "id": "qa_18",
+        "company": "org_b_enterprise_001",
+        "question": "Can I get a discount if I'm a student?",
+        "expected": { "abstain": true, "message_contains": "couldn't find", "min_score": 0 }
+      }
+    ]
+  }
+}

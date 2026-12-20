@@ -1,0 +1,36 @@
+# Example environment variables for local development
+# Copy this file to .dev.vars and fill in your values
+# DO NOT commit .dev.vars to version control
+
+# Better Auth secret (generate with: openssl rand -base64 32)
+BETTER_AUTH_SECRET=replace-with-a-long-random-secret
+
+# Base URL for OAuth callbacks (use http://localhost:8787 for local dev)
+# Update to your deployed Worker URL for production
+BASE_URL=http://localhost:8787
+
+# Neon database URL (direct connection, owner role) - for migration/seed scripts only
+# Get from Neon console: direct connection string on the step-09 branch (shared DB)
+DATABASE_URL=postgresql://neondb_owner:<password>@<host>/neondb?sslmode=require
+
+# Neon direct connection URL (owner role) - for migration scripts only
+MIGRATE_DATABASE_URL=postgresql://neondb_owner:<password>@<host>/neondb?sslmode=require
+
+# Neon database URL (connector role, no BYPASSRLS) - for isolation checks
+TEST_DATABASE_URL_CONNECTOR=postgresql://step06_connector:<password>@<host>/neondb?sslmode=require
+
+# Neon enterprise database URL (connector role, no BYPASSRLS)
+TEST_DATABASE_URL_ENTERPRISE_CONNECTOR=postgresql://step06_connector:<password>@<host>/stockroom_enterprise?sslmode=require
+
+# D1 database ID for auth data
+D1_DATABASE_ID=replace-with-your-d1-database-id
+
+# Workers AI credentials (used by Node scripts; the Worker uses the AI binding)
+AI_ACCOUNT_ID=replace-with-your-cloudflare-account-id
+AI_API_TOKEN=replace-with-your-cloudflare-api-token
+
+# Enterprise tier database URLs (optional)
+STEP_7_DATABASE_URL_ENTERPRISE=postgresql://neondb_owner:<password>@<host>/stockroom_enterprise?sslmode=require
+STOCKROOM_ENTERPRISE_DATABASE_URL_ENTERPRISE=postgresql://neondb_owner:<password>@<host>/stockroom_enterprise?sslmode=require
+NEON_DB_ENTERPRISE=postgresql://neondb_owner:<password>@<host>/stockroom_enterprise?sslmode=require
+NEON_DB_ENTERPRISE_2=postgresql://neondb_owner:<password>@<host>/stockroom_enterprise?sslmode=require

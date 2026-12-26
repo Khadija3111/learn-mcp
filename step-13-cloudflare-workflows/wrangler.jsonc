@@ -1,0 +1,87 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-13",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-25",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "rules": [
+    {
+      "type": "Text",
+      "globs": ["**/*.html", "**/*.md"]
+    }
+  ],
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-07",
+      "database_id": "c4f861e2-5769-4d19-a20a-51ffcb49729c"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "646361b9060b4d0f96118780d08bb3ad"
+    },
+    {
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      "id": "5c2cc0c8e0554b4dbfd8ef1bc6e6d9a3"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS",
+      "id": "64ca2a712a2e407c975b914a152e90e6"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "ORDER_IMPORTS",
+        "queue": "order-imports-13"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "order-imports-13",
+        "max_batch_size": 1,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "max_concurrency": 2,
+        "dead_letter_queue": "order-imports-13-dlq"
+      }
+    ]
+  },
+  "vars": {
+    "BASE_URL": "https://learn-mcp-step-13.colearnmcp2026.workers.dev",
+    "RATE_LIMIT_PER_MINUTE": "20"
+  },
+  "workflows": [
+    {
+      "binding": "REPORTS_WORKFLOW",
+      "name": "generate-sales-report",
+      "class_name": "GenerateSalesReportWorkflow"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USER_STATE",
+        "class_name": "UserState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["UserState"]
+    }
+  ]
+}

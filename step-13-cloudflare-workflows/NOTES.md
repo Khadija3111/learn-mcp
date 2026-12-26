@@ -1,0 +1,13 @@
+https://learn-mcp-step-13.colearnmcp2026.workers.dev/mcp
+
+# Step 13: Durable Jobs with Cloudflare Workflows - Notes
+
+## Setup decisions and deviations
+
+- **Shared step-11 Neon branch (intentional).** Step 13's gitignored `.dev.vars` points its three shared connection strings (`MIGRATE_DATABASE_URL`, `DATABASE_URL`, `TEST_DATABASE_URL_CONNECTOR`) at the same branch host as `step-11-durable-objects/.dev.vars` (`ep-fragrant-art-berz5xwl.c-9.us-east-2.aws.neon.tech`, database `neondb`), reusing the existing matching credentials with `sslmode=require&channel_binding=require`. The enterprise database settings are unchanged. A `step-13` Neon branch also exists from earlier setup, but step 13 intentionally uses the step-11 branch so local scripts, tests, migrations and Hyperdrive all target the same data.
+- **Shared step-11 Hyperdrive configs (intentional).** The Cloudflare account is on the Free plan and already uses all 10 Hyperdrive configs, so no new step-13 Hyperdrive config was created. `wrangler.jsonc` reuses step-11's `HYPERDRIVE` and `HYPERDRIVE_ENTERPRISE` config IDs, the same IDs step 12 uses. Worker runtime queries and local scripts/tests therefore target the same shared step-11 branch and enterprise database.
+- **Step-13 queues (intentional).** Step 13's `wrangler.jsonc` uses the `order-imports-13` queue for the `ORDER_IMPORTS` producer and consumer and `order-imports-13-dlq` as the dead-letter queue, leaving earlier steps' queue settings untouched. Both queues were created in the Cloudflare account before deploying step 13.
+- **Additive database changes only.** Because the shared step-11 branch and enterprise database are also used by earlier steps, every step-13 Neon migration must be additive (new tables, indexes, policies and grants only). If step 13 later needs to alter or drop an existing table, stop and report it before making any database change. The additive `011_reports.sql` migration is applied to the shared step-11 branch and the enterprise database.
+- **No database connection-string Worker secret.** The Worker reads Neon through its Hyperdrive bindings, not a connection-string secret. Step 12's only Worker secret was `BETTER_AUTH_SECRET`, and there is no database URL secret to repoint. Local scripts and tests use the connection strings in the gitignored `.dev.vars`.
+- **Separate local `.dev.vars`.** The step-13 `.dev.vars` was created for this step rather than copied as part of the source tree, and it is gitignored.
+- **Install note.** `npm install` needed `--legacy-peer-deps` because of the existing zod 3 vs `better-call` optional zod 4 peer conflict (same as steps 10-12). The widget build, typecheck and all 75 tests passed after the copy and Worker rename.
